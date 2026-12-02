@@ -22,7 +22,8 @@ export function watchAuthState(callback) {
       callback(null)
       return
     }
-    const profile = await getUserProfile(firebaseUser.uid)
+    const profile = await getUserProfile(firebaseUser.uid).catch(() => null)
+    if (auth.currentUser?.uid !== firebaseUser.uid) return
     callback({ uid: firebaseUser.uid, email: firebaseUser.email, ...profile })
   })
 }
@@ -151,6 +152,7 @@ export async function linkGoogleToCurrentAccount() {
 }
 
 export async function logout() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('rm:sign-out'))
   await signOut(auth)
 }
 

@@ -1,11 +1,14 @@
+import { useLocation, useNavigate } from 'react-router-dom'
 import React, { useEffect, useState, Suspense } from 'react'
 import { Building2, CalendarDays, CircleUserRound, FileText, Home, Map, Megaphone, Menu, MessagesSquare, ReceiptText, Settings, Wallet, Wrench } from 'lucide-react'
 import { getProperties } from '../../services/configService'
 import { getTenantHouseProfile } from '../../services/houseService'
+import NotFoundPage from '../public/NotFoundPage'
 import WorkspaceAccount from '../shared/WorkspaceAccount'
 import TenantHomePanels from './TenantHomePanels'
 import '../shared/workspace.css'
 
+const MessagesWorkspace = React.lazy(() => import('../shared/MessagesWorkspace'))
 const RentSubmission = React.lazy(() => import('./RentSubmission'))
 const RentHistory = React.lazy(() => import('./RentHistory'))
 const EBBillShare = React.lazy(() => import('./EBBillShare'))
@@ -40,7 +43,12 @@ export default function TenantDashboard() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [context, setContext] = useState({})
-  const [section, setSection] = useState('home')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const messageRoute = /^\/tenant\/messages(?:\/([^/]+))?\/?$/.exec(location.pathname)
+  const currentSection = messageRoute ? 'messages' : null
+  const [section, setSection] = useState(location.state?.section || 'home')
+  useEffect(() => { if (location.state?.section) setSection(location.state.section) }, [location.key])
   const [tool, setTool] = useState('calendar')
 
   useEffect(() => {
@@ -48,6 +56,7 @@ export default function TenantDashboard() {
     Promise.allSettled([getTenantHouseProfile(), getProperties({ recoverLegacy: false })]).then(([profile, properties]) => {
       if (current) setContext({
         house: profile.value?.internalDoorNumber,
+        propertyId: profile.value?.propertyId,
         property: properties.value?.find(property => property.id === profile.value?.propertyId)?.name || properties.value?.[0]?.name,
       })
     })
@@ -60,11 +69,13 @@ export default function TenantDashboard() {
     ['home', 'Home', Home, true, true], ['rent', 'Payments', Wallet, canPay, true],
     ['bills', 'Bills', ReceiptText, can('bills'), true], ['notices', 'Notices', Megaphone, can('notices'), true],
     ['maintenance', 'Maintenance', Wrench, can('maintenance'), false], ['agreement', 'Agreement', FileText, can('rentDetails'), false],
-    ['settings', 'Settings', Settings, true, false], ['more', 'More', Menu, true, true],
+    ['messages', 'Messages', MessagesSquare, can('community'), true], ['settings', 'Settings', Settings, true, false], ['more', 'More', Menu, true, true],
   ]
 
   function go(next, nextTool) {
     if (next === 'settings') return setSettingsOpen(true)
+    if (next === 'messages') return navigate('/tenant/messages')
+    if (messageRoute) navigate('/tenant', { state: { section: next } })
     setSection(next)
     if (nextTool) setTool(nextTool)
     window.scrollTo({ top: 0, behavior: 'instant' })
@@ -90,6 +101,9 @@ export default function TenantDashboard() {
 
   async function handleRefresh() { setRefreshKey(k => k + 1); await new Promise(r => setTimeout(r, 500)) }
 
+  if (!messageRoute && !['/tenant', '/tenant/'].includes(location.pathname)) return <NotFoundPage />
+  const activeSection = currentSection || section
+
   return <div className="rm-workspace min-h-screen">
     <a href="#main-content" className="skip-link">Skip to main content</a>
     <header className="rm-workspace-toolbar">
@@ -104,10 +118,10 @@ export default function TenantDashboard() {
     </header>
 
     <aside className="rm-workspace-sidebar">
-      <div className="rm-workspace-brand"><Building2 size={24} />Rental Manager</div>
+      <div className="rm-workspace-brand"><img src="/icon-192.png" width="26" height="26" alt="" />Rental Manager</div>
       <div className="rm-workspace-identity"><small>TENANT WORKSPACE</small><strong>{context.property || 'Rental Manager'}</strong><small>{context.house ? context.house + ' · ' : ''}{user?.name}</small></div>
       <nav className="rm-workspace-destinations" aria-label="Tenant workspace"><div>
-        {destinations.filter(([, , , allowed]) => allowed).map(([id, label, Icon]) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => go(id, id === 'more' ? 'calendar' : undefined)}><Icon size={17} aria-hidden="true" />{label}</button>)}
+        {destinations.filter(([, , , allowed]) => allowed).map(([id, label, Icon]) => <button key={id} type="button" aria-current={activeSection === id ? 'page' : undefined} onClick={() => go(id, id === 'more' ? 'calendar' : undefined)}><Icon size={17} aria-hidden="true" />{label}</button>)}
       </div></nav>
       <button type="button" className="rm-workspace-profile" onClick={() => setSettingsOpen(true)}><CircleUserRound size={20} aria-hidden="true" /><span><strong>{user?.name}</strong><small>Tenant{context.house && ' · ' + context.house}</small></span></button>
     </aside>
@@ -115,14 +129,15 @@ export default function TenantDashboard() {
     <PullToRefresh onRefresh={handleRefresh}>
       <main id="main-content" tabIndex={-1} className="rm-workspace-main space-y-4">
         <Suspense fallback={<LoadingScreen />}>
-          {section === 'home' && <>
+          {messageRoute && (can('community') ? <MessagesWorkspace user={user} threadId={messageRoute[1]} tenantPropertyId={context.propertyId} /> : <NotFoundPage inline />)}
+          {activeSection === 'home' && <>
             <header><h1 className="rm-workspace-heading">Welcome home{user?.name && ', ' + user.name.split(' ')[0]}</h1><p className="rm-workspace-subtitle hidden lg:block">{[context.house, context.property, 'Your home workspace'].filter(Boolean).join(' · ')}</p></header>
             <TenantHomePanels user={user} key={refreshKey} go={go} rentHistory={can('rentDetails') && <section className="rm-workspace-card hidden lg:flex items-center justify-between gap-2"><h2 className="font-semibold">Rent history</h2><button className="ov-link" onClick={() => go('rent', 'history')}>All payments →</button></section>}>
               {can('rentStatus') && <TenantRentHero canSubmit={can('rentSubmit')} showDetails={can('rentDetails')} onPayNow={() => go('rent', 'submit')} onHistory={() => go('rent', 'history')} />}
               {can('rentDetails') && <RentRevisionBanner />}
             </TenantHomePanels>
           </>}
-          {section === 'rent' && canPay && <section className="space-y-4">
+          {activeSection === 'rent' && canPay && <section className="space-y-4">
             <h1 className="rm-workspace-heading">Payments</h1>
             <div className="flex gap-2">
               {can('rentSubmit') && <ToolTab active={tool!=='history'} onClick={() => setTool('submit')} icon={Wallet} label="Submit a payment" />}
@@ -131,17 +146,17 @@ export default function TenantDashboard() {
             {can('rentSubmit') && (tool !== 'history' || !can('rentDetails')) && <RentSubmission onSubmitted={() => setRefreshKey(value => value + 1)} />}
             {can('rentDetails') && (tool === 'history' || !can('rentSubmit')) && <RentHistory key={refreshKey} />}
           </section>}
-          {section === 'bills' && can('bills') && <section className="space-y-4">
+          {activeSection === 'bills' && can('bills') && <section className="space-y-4">
             <h1 className="rm-workspace-heading">Bills</h1><div className="flex gap-2">
               <ToolTab active={tool!=='eb'} onClick={() => setTool('water')} icon={ReceiptText} label="Water" />
               <ToolTab active={tool==='eb'} onClick={() => setTool('eb')} icon={ReceiptText} label="Electricity / EB" />
             </div>
             {tool === 'eb' ? <EBBillShare key={refreshKey} /> : <WaterBillShare key={refreshKey} />}
           </section>}
-          {section === 'notices' && can('notices') && <section className="space-y-4"><h1 className="rm-workspace-heading">Notices</h1><NoticeFeed key={refreshKey} /></section>}
-          {section === 'maintenance' && can('maintenance') && <section className="space-y-4"><h1 className="rm-workspace-heading">Maintenance</h1><div className="rm-workspace-card"><MaintenanceRequest key={refreshKey} /></div></section>}
-          {section === 'agreement' && can('rentDetails') && <section className="space-y-4"><h1 className="rm-workspace-heading">Agreement</h1><RentAgreementView /></section>}
-          {section === 'more' && <section className="space-y-4">
+          {activeSection === 'notices' && can('notices') && <section className="space-y-4"><h1 className="rm-workspace-heading">Notices</h1><NoticeFeed key={refreshKey} /></section>}
+          {activeSection === 'maintenance' && can('maintenance') && <section className="space-y-4"><h1 className="rm-workspace-heading">Maintenance</h1><div className="rm-workspace-card"><MaintenanceRequest key={refreshKey} /></div></section>}
+          {activeSection === 'agreement' && can('rentDetails') && <section className="space-y-4"><h1 className="rm-workspace-heading">Agreement</h1><RentAgreementView /></section>}
+          {activeSection === 'more' && <section className="space-y-4">
             <h1 className="rm-workspace-heading">More services</h1>
             <div className="flex flex-wrap gap-2">
               {can('maintenance') && <button className="rm-filter" onClick={() => go('maintenance')}>Maintenance</button>}
@@ -165,7 +180,7 @@ export default function TenantDashboard() {
       </main>
     </PullToRefresh>
     <nav className="rm-workspace-nav" aria-label="Tenant quick navigation">
-      {destinations.filter(([, , , allowed, mobile]) => allowed && mobile).map(([id, label, Icon]) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => go(id, id === 'more' ? 'calendar' : undefined)}><Icon size={20} aria-hidden="true" />{label}</button>)}
+      {destinations.filter(([, , , allowed, mobile]) => allowed && mobile).map(([id, label, Icon]) => <button key={id} type="button" aria-current={activeSection === id ? 'page' : undefined} onClick={() => go(id, id === 'more' ? 'calendar' : undefined)}><Icon size={20} aria-hidden="true" />{label}</button>)}
     </nav>
     <InstallAppPrompt />
     <UserSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />

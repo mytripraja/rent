@@ -1,5 +1,5 @@
-const CACHE = 'rental-manager-shell-v8-9'
-const APP_SHELL = ['/', '/manifest.webmanifest', '/offline.html', '/icon-192.png', '/icon-512.png']
+const CACHE = 'rental-manager-shell-v8-9-brand'
+const APP_SHELL = ['/', '/manifest.webmanifest', '/offline.html', '/icon-192.png', '/icon-512.png', '/offline-retry.js', '/brand-refresh/offline.svg', '/brand-refresh/mark.svg']
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()))
@@ -31,7 +31,7 @@ self.addEventListener('fetch', event => {
   }
 
   const isAppAsset = url.pathname.startsWith('/assets/') || /\.(?:css|js)$/.test(url.pathname)
-  if (!isAppAsset && url.pathname !== '/manifest.webmanifest') return
+  if (!isAppAsset && !url.pathname.startsWith('/brand-refresh/') && url.pathname !== '/manifest.webmanifest') return
 
   // Prefer the deployed asset. Cache only successful responses; if the server
   // says a hashed chunk is missing, don't hide that 404 with an old cached file.

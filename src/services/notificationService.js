@@ -31,7 +31,7 @@ export async function createBulkNotifications(notifications) {
 }
 
 export async function listNotifications(userId, limitCount = 50) {
-  const q = query(notificationsRef, where('recipientId', '==', userId), fsLimit(limitCount));
+  const q = query(notificationsRef, where('recipientId', '==', userId), orderBy('createdAt', 'desc'), fsLimit(limitCount));
   const snap = await getDocs(q);
   return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
 }
@@ -58,17 +58,17 @@ export async function markAllAsRead(userId) {
   const unreadDocs = snap.docs.filter(d => d.data().read === false);
   if (unreadDocs.length === 0) return;
   
-  const batch = writeBatch(db);
-  unreadDocs.forEach(d => {
-    batch.update(d.ref, { read: true });
-  });
-  await batch.commit();
+  for (let start = 0; start < unreadDocs.length; start += 450) {
+    const batch = writeBatch(db);
+    unreadDocs.slice(start, start + 450).forEach(d => batch.update(d.ref, { read: true }));
+    await batch.commit();
+  }
 }
 
-export function subscribeToNotifications(userId, callback, limitCount = 50) {
-  const q = query(notificationsRef, where('recipientId', '==', userId), fsLimit(limitCount));
+export function subscribeToNotifications(userId, callback, limitCount = 50, onError) {
+  const q = query(notificationsRef, where('recipientId', '==', userId), orderBy('createdAt', 'desc'), fsLimit(limitCount));
   return onSnapshot(q, (snap) => {
     const notifs = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
     callback(notifs);
-  });
+  }, onError);
 }

@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useLanguage } from '../../context/LanguageContext'
 import { useAuth } from '../../context/AuthContext'
 import NotificationBell from './ui/NotificationBell'
+import { readNotificationPreferences, saveNotificationPreferences } from '../../services/notificationPreferences'
 import { updateOwnProfile } from '../../services/authService'
 import { createGoogleCalendarLink } from '../../utils/calendarLinks'
 import DeviceSecurityPanel from './DeviceSecurityPanel'
@@ -13,7 +14,7 @@ import { requestNotificationPermission } from '../../services/pushService'
 import CriticalSecurityPanel from './CriticalSecurityPanel'
 
 const A11Y_KEY = 'rm_accessibility_preferences'
-const NOTIF_KEY = 'rm_notification_preferences_v1'
+
 
 function readPrefs() {
   try { return JSON.parse(localStorage.getItem(A11Y_KEY) || '{}') } catch { return {} }
@@ -27,7 +28,7 @@ function applyPrefs(prefs) {
   root.classList.toggle('rm-a11y-focus', prefs.strongFocus !== false)
 }
 
-export default function UserSettingsModal({ open, onClose }) {
+export default function UserSettingsModal({ open, onClose, initialTab = 'general' }) {
   const { user, refreshUser } = useAuth()
   const { lang, setLang } = useLanguage()
   const navigate = useNavigate()
@@ -40,12 +41,18 @@ export default function UserSettingsModal({ open, onClose }) {
   const [voiceMessage, setVoiceMessage] = useState('Voice controls are ready.')
   const [listening, setListening] = useState(false)
   const [reading, setReading] = useState(false)
-  const [settingsTab, setSettingsTab] = useState('general')
-  const [notifPrefs, setNotifPrefs] = useState(() => { try { return JSON.parse(localStorage.getItem(NOTIF_KEY) || '{"inApp":true,"browser":true,"rent":true,"messages":true,"maintenance":true,"general":true}') } catch { return { inApp:true,browser:true,rent:true,messages:true,maintenance:true,general:true } } })
+  const [settingsTab, setSettingsTab] = useState(initialTab)
+  const [notifPrefs, setNotifPrefs] = useState(readNotificationPreferences)
   const recognitionRef = useRef(null)
   const speechRef = useRef(null)
 
   useEffect(() => applyPrefs(prefs), [prefs])
+  useEffect(() => {
+    if (open) {
+      setSettingsTab(initialTab)
+      setNotifPrefs(readNotificationPreferences())
+    }
+  }, [open, initialTab])
   useEffect(() => {
     function onStorage() { setPrefs(readPrefs()) }
     window.addEventListener('storage', onStorage)
@@ -72,7 +79,7 @@ export default function UserSettingsModal({ open, onClose }) {
     } finally { setSavingLang(false) }
   }
 
-  function updateNotif(key, value) { const next={...notifPrefs,[key]:value}; setNotifPrefs(next); localStorage.setItem(NOTIF_KEY, JSON.stringify(next)); if(key==='browser' && value) requestNotificationPermission() }
+  function updateNotif(key, value) { const next={...notifPrefs,[key]:value}; setNotifPrefs(next); saveNotificationPreferences(next); if(key==='browser' && value) requestNotificationPermission() }
 
   function updatePref(key, value) {
     const next = { ...prefs, [key]: value }

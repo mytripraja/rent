@@ -15,6 +15,9 @@ import PublicBill from './modules/public/PublicBill'
 import LanguagePreferenceGate from './modules/shared/LanguagePreferenceGate'
 import AppLockGate from './modules/shared/AppLockGate'
 import { GlobalErrorBoundary, OfflineStatus } from './modules/shared/AppResilience'
+import AccountProfile from './modules/shared/AccountProfile'
+import OnboardingTour, { FirstLoginGuide } from './modules/shared/OnboardingTour'
+import { NotificationProvider, NotificationInbox, NotificationPreferences } from './modules/shared/Notifications'
 import AppUpdateBanner from './modules/shared/AppUpdateBanner'
 
 function RootRedirect() {
@@ -34,10 +37,17 @@ export default function App() {
       <LanguageProvider>
         <ToastProvider>
           <BrowserRouter>
+            <NotificationProvider>
             <LanguagePreferenceGate />
+            <FirstLoginGuide />
             <Routes>
               <Route path="/welcome" element={<PublicHome />} />
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/profile" element={<ProtectedRoute><AppLockGate><AccountProfile /></AppLockGate></ProtectedRoute>} />
+              <Route path="/profile/edit" element={<ProtectedRoute><AppLockGate><AccountProfile editing /></AppLockGate></ProtectedRoute>} />
+              <Route path="/guide" element={<ProtectedRoute><AppLockGate><OnboardingTour /></AppLockGate></ProtectedRoute>} />
+              <Route path="/notifications" element={<ProtectedRoute><AppLockGate><NotificationInbox /></AppLockGate></ProtectedRoute>} />
+              <Route path="/notifications/preferences" element={<ProtectedRoute><AppLockGate><NotificationPreferences /></AppLockGate></ProtectedRoute>} />
               <Route path="/privacy" element={<LegalPage type="privacy" />} />
               <Route path="/terms" element={<LegalPage type="terms" />} />
               <Route path="/acceptable-use" element={<LegalPage type="acceptable-use" />} />
@@ -63,6 +73,7 @@ export default function App() {
               <Route path="/" element={<RootRedirect />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
+            </NotificationProvider>
           </BrowserRouter>
         </ToastProvider>
       </LanguageProvider>

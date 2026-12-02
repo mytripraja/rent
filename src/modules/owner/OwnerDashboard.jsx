@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useState, Suspense } from 'react'
-import { useNavigate, useLocation, Routes, Route } from 'react-router-dom'
+import { useNavigate, useLocation, useParams, Routes, Route } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   BadgeCheck, BarChart3, Bell, Building2, CalendarDays, CircleUserRound, Droplets, FileText,
@@ -7,6 +7,7 @@ import {
   MessagesSquare, Phone, Settings, Users, Wallet, Wrench, Zap, ZapOff
 } from 'lucide-react'
 
+const MessagesWorkspace = React.lazy(() => import('../shared/MessagesWorkspace'))
 const OwnerHome = React.lazy(() => import('./OwnerHome'))
 const HouseManager = React.lazy(() => import('./HouseManager'))
 const TenantsSection = React.lazy(() => import('./TenantsSection'))
@@ -31,6 +32,8 @@ const PaymentCalendar = React.lazy(() => import('./PaymentCalendar'))
 const OwnerSettings = React.lazy(() => import('./OwnerSettings'))
 const MoreMenu = React.lazy(() => import('./MoreMenu'))
 import LoadingScreen from '../shared/LoadingScreen'
+import AppStatusPage from '../shared/AppStatusPage'
+import NotFoundPage from '../public/NotFoundPage'
 import DadLiteDashboard from './DadLiteDashboard'
 import SearchBar from '../shared/SearchBar'
 import WorkspaceAccount from '../shared/WorkspaceAccount'
@@ -44,6 +47,7 @@ import { useAuth } from '../../context/AuthContext'
 
 const TABS = [
   { id: 'home', route: 'home', label: 'Dashboard', mobileLabel: 'Dashboard', icon: LayoutDashboard },
+  { id: 'messages', route: 'messages', label: 'Messages', icon: MessagesSquare },
   { id: 'houses', route: 'houses', label: 'Houses', mobileLabel: 'Houses', icon: Home },
   { id: 'tenants', route: 'tenants', label: 'Tenants', mobileLabel: 'Tenants', icon: Users },
   { id: 'approvals', route: 'approvals', label: 'Rent Approvals', mobileLabel: 'Approvals', icon: BadgeCheck },
@@ -68,9 +72,9 @@ const TABS = [
   { id: 'more', route: 'more', label: 'More tools', mobileLabel: 'More', icon: Menu },
 ]
 
-const MOBILE_PRIMARY = ['home', 'houses', 'approvals', 'more']
+const MOBILE_PRIMARY = ['home', 'houses', 'messages', 'approvals', 'more']
 const SIDEBAR = [
-  ['home', 'houses', 'tenants'],
+  ['home', 'houses', 'tenants', 'messages'],
   ['approvals', 'manualEntry', 'water', 'eb', 'paymentHistory'],
   ['notices', 'maintenance', 'documents'],
   ['reports', 'settings', 'more'],
@@ -157,7 +161,7 @@ export default function OwnerDashboard() {
       </header>
 
       <aside className="rm-workspace-sidebar">
-        <div className="rm-workspace-brand"><Building2 size={24} />Rental Manager</div>
+        <div className="rm-workspace-brand"><img src="/icon-192.png" width="26" height="26" alt="" />Rental Manager</div>
         <div className="rm-workspace-identity"><small>OWNER WORKSPACE</small><strong>{propertyName || 'Select apartment'}</strong></div>
         <nav className="rm-workspace-destinations" aria-label="Owner workspace">
           {SIDEBAR.map(group => <div key={group[0]}>
@@ -178,11 +182,13 @@ export default function OwnerDashboard() {
       <main id="main-content" tabIndex={-1} className="rm-workspace-main">
         <div className="max-w-[1400px] mx-auto">
             {!propertyReady ? <LoadingScreen /> : <AnimatePresence mode="wait">
-              <motion.div key={`${location.key}:${propertyVersion}`} role="tabpanel" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: .16 }}>
+              <motion.div key={(pathSegment === 'messages' ? 'messages' : location.key) + ':' + propertyVersion} role="tabpanel" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: .16 }}>
                 <Suspense fallback={<LoadingScreen />}>
                   <RouteErrorBoundary>
                     <Routes location={location}>
+                    <Route index element={<OwnerHome onNavigate={go} onPendingCount={setPendingCount} />} />
                     <Route path="home" element={<OwnerHome onNavigate={go} onPendingCount={setPendingCount} />} />
+                    <Route path="messages/:threadId?" element={<OwnerMessages user={user} />} />
                     <Route path="houses" element={<HouseManager openHouseId={location.state?.houseId} assigning={location.state?.assign} />} />
                     <Route path="tenants" element={<TenantsSection openHouseId={searchHouseId || location.state?.houseId} onOpenHouseHandled={() => setSearchHouseId(null)} />} />
                     <Route path="calendar" element={<PaymentCalendar />} />
@@ -205,7 +211,7 @@ export default function OwnerDashboard() {
                     <Route path="community" element={<CommunityBoard user={user} canModerate />} />
                     <Route path="bills" element={<div className="space-y-4"><h1 className="rm-workspace-heading">Add bill</h1><div className="flex flex-wrap gap-3"><button className="rm-secondary-button" onClick={() => go('water')}>Water bill</button><button className="rm-secondary-button" onClick={() => go('eb')}>Electricity bill</button></div></div>} />
                     <Route path="more" element={<><details className="mb-4 bg-paper-raised rounded-xl border border-[var(--rm-border)] p-3"><summary className="font-semibold">Workspace shortcuts</summary><div className="my-3 md:hidden"><SearchBar key={propertyVersion} onSelectHouse={handleSearchSelect} /></div><div className="grid grid-cols-2 gap-1 mt-2">{TABS.filter(item => !MOBILE_PRIMARY.includes(item.id)).map(item => <button key={item.id} className="min-h-11 text-left px-2 text-sm" onClick={() => go(item.id)}>{item.label}</button>)}</div></details><MoreMenu /></>} />
-                    <Route path="*" element={<OwnerHome onNavigate={go} onPendingCount={setPendingCount} />} />
+                    <Route path="*" element={<NotFoundPage inline />} />
                     </Routes>
                   </RouteErrorBoundary>
                 </Suspense>
@@ -230,6 +236,11 @@ export default function OwnerDashboard() {
 }
 
 
+function OwnerMessages({ user }) {
+  const { threadId } = useParams()
+  return <MessagesWorkspace user={user} threadId={threadId} />
+}
+
 class RouteErrorBoundary extends Component {
   constructor(props) {
     super(props)
@@ -246,15 +257,6 @@ class RouteErrorBoundary extends Component {
 
   render() {
     if (!this.state.error) return this.props.children
-    return (
-      <div className="mx-auto max-w-xl rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
-        <div className="text-sm font-bold text-red-700">This screen could not be loaded</div>
-        <p className="mt-1 text-sm text-ink-soft">Your saved property data is still safe. Refresh the page or go back to Overview.</p>
-        <div className="mt-4 flex gap-2">
-          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('rm:app-refresh'))} className="rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white">Refresh</button>
-          <button type="button" onClick={() => this.setState({ error: null })} className="rounded-xl border border-[var(--rm-border)] px-4 py-2.5 text-sm font-bold text-ink">Try again</button>
-        </div>
-      </div>
-    )
+    return <AppStatusPage state="server" inline onPrimary={() => this.setState({ error: null })} onSecondary={() => window.location.assign('/owner')} />
   }
 }

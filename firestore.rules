@@ -78,6 +78,38 @@ service cloud.firestore {
       return userDoc().data.houseId;
     }
 
+    function chatHouse() {
+      return get(/databases/$(database)/documents/houses/$(myHouseId())).data;
+    }
+
+    function chatHousePrimary() {
+      return chatHouse().get('currentTenantId', null) != null
+        ? chatHouse().currentTenantId : chatHouse().get('tenantId', null);
+    }
+
+    function canReadChat(data) {
+      return isSignedIn() && userDoc().data.get('disabled', false) != true && (
+        (canAccessProperty(data.propertyId) && request.auth.uid in data.viewerKeys)
+        || (tenantCan('community') && myHouseId() is string
+          && exists(/databases/$(database)/documents/houses/$(myHouseId()))
+          && chatHouse().status == 'occupied'
+          && (userDoc().data.get('accountType', '') == 'sub'
+            ? chatHousePrimary() != null && chatHousePrimary() == userDoc().data.get('parentTenantId', null)
+            : chatHousePrimary() == request.auth.uid)
+          && recordPropertyId(get(/databases/$(database)/documents/houses/$(myHouseId())).data) == data.propertyId
+          && (request.auth.uid + ':' + myHouseId()) in data.viewerKeys));
+    }
+
+    match /chatThreads/{threadId} {
+      allow read: if canReadChat(resource.data);
+      allow write: if false;
+
+      match /messages/{messageId} {
+        allow read: if canReadChat(get(/databases/$(database)/documents/chatThreads/$(threadId)).data);
+        allow write: if false;
+      }
+    }
+
     // ---- email change requests ----
     // These contain verification metadata and are accessed only through the
     // server-side Admin SDK workflow. Never expose OTP hashes to the browser.

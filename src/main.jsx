@@ -1,5 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
+import { AppSplash } from './modules/shared/LoadingScreen'
+import { GlobalErrorBoundary } from './modules/shared/AppResilience'
 const usePreview = window.location.pathname.replace(/\/$/, '') === '/design-preview'
 const App = React.lazy(() => usePreview ? import('./modules/preview/DesignWorkspace') : import('./App.jsx'))
 import './index.css'
@@ -32,6 +34,6 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <React.Suspense fallback={<p role="status">Loading Rental Manager…</p>}><App /></React.Suspense>
+    <GlobalErrorBoundary><React.Suspense fallback={<AppSplash />}><App /></React.Suspense></GlobalErrorBoundary>
   </React.StrictMode>
 )

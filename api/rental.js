@@ -260,6 +260,10 @@ async function correctRentPayment(req, res) {
 export default async function handler(req, res) {
   try {
     const route = String(req.query?.route || '')
+    if (route === 'messaging' && req.method === 'POST') {
+      const { default: messagingHandler } = await import('../lib/messagingHandler.js')
+      return await messagingHandler(req, res)
+    }
     if (route === 'app-config' && req.method === 'POST') return await appConfigHandler(req, res)
     if (route === 'public-notice' && req.method === 'GET') return await publicNotice(req, res)
     if (route === 'owner-houses' && req.method === 'POST') return await ownerHouses(req, res)

@@ -8,8 +8,8 @@ export function showBrowserNotification(title, body, options = {}) {
   if ('Notification' in window && Notification.permission === 'granted') {
     return new Notification(title, { 
       body, 
-      icon: '/favicon.ico',
-      badge: '/favicon.ico',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
       ...options 
     })
   }
