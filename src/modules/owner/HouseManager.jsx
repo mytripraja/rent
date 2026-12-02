@@ -20,6 +20,7 @@ import { createNotification } from '../../services/notificationService'
 import { listRentHistory, currentMonthStr } from '../../services/rentService'
 import { listHouseTenantAccounts } from '../../services/tenantAccountService'
 import HouseShareModal from './HouseShareModal'
+import HouseRecordPanels from './HouseRecordPanels'
 
 export default function HouseManager({ openHouseId, assigning = false }) {
   const { user } = useAuth()
@@ -245,12 +246,12 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
             <h2 className="rm-workspace-heading">House {house.internalDoorNumber}</h2>
             <p className="rm-workspace-subtitle mt-1">{house.govtDoorNumber || 'Government door number not set'}</p>
           </div>
-          <button onClick={onClose} className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center" aria-label="Close"><X size={20}/></button>
+          <div className="flex items-center gap-2"><button type="button" className="ov-outline" onClick={() => navigate('/owner/more?tool=setup', { state: { editHouseId: house.id } })}>Edit house</button><button onClick={onClose} className="w-10 h-10 rounded-xl flex items-center justify-center" aria-label="Close"><X size={20}/></button></div>
         </div>
 
         <div className="px-4 sm:px-7 pt-3 border-b border-[var(--rm-border)] overflow-x-auto sticky top-0 bg-paper-raised z-10">
           <div className="flex gap-1 min-w-max pb-0.5">
-            {[['overview','Overview'],['residents','Residents'],['rent','Payment history'],['history','Occupancy history']].map(([id,label]) => (
+            {[['overview','Overview'],['residents','Residents'],['rent','Payment history'],['meters','Meter-reading history'],['documents','Documents'],['notices','House notices'],['history','Occupancy history']].map(([id,label]) => (
               <button key={id} onClick={() => setTab(id)} className={`px-4 py-2.5 rounded-t-xl text-sm font-semibold ${tab===id ? 'text-brand border-b-2 border-brand bg-brand/5' : 'text-ink-soft'}`}>{label}</button>
             ))}
           </div>
@@ -267,6 +268,7 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
                     <div><dt className="text-xs text-ink-soft">Rent outstanding</dt><dd className="text-2xl font-semibold">₹{rent.outstanding.toLocaleString('en-IN')}</dd></div>
                   </dl>
                 </section>
+                <HouseRecordPanels house={house} tab="overview" />
                 {house.status === 'vacant' && <button className="ov-primary" onClick={onBook}>Assign tenant</button>}
                 {house.status === 'occupied' && <button className="ov-outline" onClick={() => navigate('/owner/manual-entry', { state: { houseId: house.id } })}>Enter rent</button>}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -314,6 +316,7 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
                 </details>
               </div>}
 
+              {['meters','documents','notices'].includes(tab) && <HouseRecordPanels key={tab} house={house} tab={tab} />}
               {tab === 'residents' && <div className="space-y-4">
                 <div className="flex items-center justify-between mb-2"><div><h3 className="font-display text-lg font-bold text-ink">Accounts & household</h3><p className="text-sm text-ink-soft">Adjust the real household after move-in without changing login accounts.</p></div><ShieldCheck className="text-brand"/></div>
                 <div className="rounded-2xl border border-[var(--rm-border)] bg-paper p-4 space-y-3"><div className="flex items-center justify-between"><div><p className="font-semibold text-ink">Household members</p><p className="text-xs text-ink-soft">Age bands are calculated automatically: Baby 0–2, Kid 3–17, Adult 18–59, Senior 60–74, Super Senior 75+.</p></div><button type="button" onClick={addMember} className="text-xs font-bold text-brand">+ Add member</button></div>{members.map((m,i)=><div key={i} className="grid grid-cols-1 sm:grid-cols-[1.4fr_.7fr_1fr_1fr_auto] gap-2 rounded-xl border border-[var(--rm-border)] p-3"><input value={m.name||''} onChange={e=>patchMember(i,{name:e.target.value})} placeholder="Name"/><input type="number" min="0" value={m.age ?? ''} onChange={e=>patchMember(i,{age:e.target.value})} placeholder="Age" onWheel={e=>e.currentTarget.blur()}/><select value={m.gender||''} onChange={e=>patchMember(i,{gender:e.target.value})}><option value="">Gender</option>{GENDERS.map(g=><option key={g}>{g}</option>)}</select><select value={m.relationship||''} onChange={e=>patchMember(i,{relationship:e.target.value})}><option value="">Relationship</option>{RELATIONSHIPS.map(r=><option key={r}>{r}</option>)}</select><button type="button" onClick={()=>setMembers(v=>v.filter((_,idx)=>idx!==i))} className="text-red-600 font-bold">×</button></div>)}{members.length===0&&<p className="text-sm text-ink-soft">No household members recorded.</p>}<button type="button" onClick={saveMembers} className="rounded-xl bg-brand text-white px-4 py-2.5 text-sm font-bold">Save household</button></div>

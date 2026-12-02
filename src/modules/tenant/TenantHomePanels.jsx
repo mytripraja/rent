@@ -11,17 +11,17 @@ function money(amount) {
 }
 
 async function loadBill(houseId, listCycles, listPayments) {
-  const [cycles, payments] = await Promise.all([listCycles(houseId), listPayments(houseId)])
+  const [cycles, payments] = await Promise.all([listCycles(houseId), listPayments(houseId).catch(() => null)])
   const bill = cycles[0]
   const share = bill?.shares?.find(row => row.houseId === houseId)
   if (!share) return null
   const direct = bill.paymentEnabled === false || bill.billingMode === 'individual-house'
-  const forBill = payments.filter(row => row.billId === bill.id)
+  const forBill = (payments || []).filter(row => row.billId === bill.id)
   const received = forBill.filter(row => row.status === 'approved').reduce((total, row) => total + (Number(row.amount) || 0), 0)
   return {
     amount: share.shareAmount,
     name: bill.cycleLabel,
-    status: direct ? 'Provider-direct · informational' : received >= share.shareAmount ? 'Paid' : forBill.some(row => row.status === 'waiting_approval') ? 'Pending Approval' : 'Unpaid',
+    status: direct ? 'Provider-direct · informational' : payments === null ? 'Payment status unavailable' : received >= share.shareAmount ? 'Paid' : forBill.some(row => row.status === 'waiting_approval') ? 'Pending Approval' : 'Unpaid',
   }
 }
 

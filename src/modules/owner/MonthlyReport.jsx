@@ -3,8 +3,8 @@ import { Printer } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { currentMonthStr } from '../../services/rentService'
 import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
-import { listEbBillCycles, listEbPaymentsForBill } from '../../services/ebBillService'
-import { listWaterBillCycles, listWaterPaymentsForBill } from '../../services/waterBillService'
+import { listEbBillCycles, listEbPaymentsForHouse } from '../../services/ebBillService'
+import { listWaterBillCycles, listWaterPaymentsForHouse } from '../../services/waterBillService'
 import { listExpenses } from '../../services/expenseService'
 import { useToast } from '../shared/ui/Toast'
 
@@ -16,9 +16,14 @@ export default function MonthlyReport() {
   const [month, setMonth] = useState(() => state?.month || currentMonthStr())
   const [loading, setLoading] = useState(true)
   const [report, setReport] = useState(null)
+  const [attempt, setAttempt] = useState(0)
   const { showToast } = useToast()
 
-  useEffect(() => { loadReport() }, [month])
+  useEffect(() => {
+    let current = true
+    loadReport(() => current)
+    return () => { current = false }
+  }, [month, attempt])
 
   function generateMonthOptions() {
     const opts = []
@@ -31,7 +36,7 @@ export default function MonthlyReport() {
     return opts
   }
 
-  async function loadReport() {
+  async function loadReport(isCurrent) {
     setLoading(true)
     try {
       const rent = summarizeOwnerRent(await loadOwnerRentLedger(), month)
@@ -42,15 +47,16 @@ export default function MonthlyReport() {
       const ebMonthCycles = monthCycles(ebCycles)
       const waterMonthCycles = monthCycles(waterCycles)
       const [ebPaymentRows, waterPaymentRows] = await Promise.all([
-        Promise.all(ebMonthCycles.map(c => listEbPaymentsForBill(c.id))),
-        Promise.all(waterMonthCycles.map(c => listWaterPaymentsForBill(c.id))),
+        Promise.all(rent.rows.map(row => listEbPaymentsForHouse(row.id))),
+        Promise.all(rent.rows.map(row => listWaterPaymentsForHouse(row.id))),
       ])
       const ebTotal = ebMonthCycles.reduce((sum, c) => sum + (Number(c.totalAmount) || 0), 0)
       const waterTotal = waterMonthCycles.reduce((sum, c) => sum + (Number(c.totalAmount) || 0), 0)
-      const ebCollected = ebPaymentRows.flat().filter(p => p.status === 'approved').reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
-      const waterCollected = waterPaymentRows.flat().filter(p => p.status === 'approved').reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+      const ebCollected = ebPaymentRows.flat().filter(p => p.status === 'approved' && ebMonthCycles.some(cycle => cycle.id === p.billId && cycle.paymentEnabled !== false && cycle.billingMode !== 'individual-house')).reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+      const waterCollected = waterPaymentRows.flat().filter(p => p.status === 'approved' && waterMonthCycles.some(cycle => cycle.id === p.billId)).reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
       const expenseTotal = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
 
+      if (!isCurrent()) return
       setReport({
         expectedRent: rent.expected, collectedRent: rent.received,
         pendingRent: rent.outstanding, pendingApproval: rent.pending, collectionRate: rent.rate ?? 0,
@@ -58,13 +64,15 @@ export default function MonthlyReport() {
         netIncome: rent.received - expenseTotal,
       })
     } catch (err) {
+      if (!isCurrent()) return
+      setReport(null)
       console.error(err)
       showToast({ message: 'Could not generate the report. Please try again.', type: 'error' })
-    } finally { setLoading(false) }
+    } finally { if (isCurrent()) setLoading(false) }
   }
 
   if (loading) return <div className="p-4 text-sm text-ink-soft">Loading report…</div>
-  if (!report) return null
+  if (!report) return <p role="alert">Could not load the selected report. <button className="ov-link" onClick={() => setAttempt(value => value + 1)}>Retry</button></p>
 
   return (
     <div className="space-y-6 print:space-y-4 max-w-4xl mx-auto">

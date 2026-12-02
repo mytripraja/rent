@@ -8,7 +8,7 @@ function allowedProperties(properties, user) {
   return properties.filter(p => user.propertyAccess.includes(p.id))
 }
 
-export default function PropertySwitcher({ onPropertyName }) {
+export default function PropertySwitcher({ onPropertyName, onReady }) {
   const { user } = useAuth()
   const [properties, setProperties] = useState([])
   const [activeId, setActiveId] = useState('')
@@ -31,7 +31,7 @@ export default function PropertySwitcher({ onPropertyName }) {
         setActivePropertyId(id)
         window.dispatchEvent(new CustomEvent('rm:property-changed', { detail: { id } }))
       }
-    } catch (error) { setLoadError(error.message || 'Could not load apartments') } finally { setLoading(false) }
+    } catch (error) { setLoadError(error.message || 'Could not load apartments') } finally { setLoading(false); onReady?.() }
   }
 
   useEffect(() => {

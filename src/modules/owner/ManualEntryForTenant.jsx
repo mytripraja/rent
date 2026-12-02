@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { listHouses } from '../../services/houseService'
-import { currentMonthStr, submitRentPayment, approvePayment, listPendingApprovals, listRentHistory } from '../../services/rentService'
+import { currentMonthStr, submitRentPayment, approvePayment, invalidateRentApprovalCache, listPendingApprovals, listRentHistory } from '../../services/rentService'
 import { getCashReceivers } from '../../services/configService'
 import { useAuth } from '../../context/AuthContext'
 import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
@@ -86,7 +86,9 @@ export default function ManualEntryForTenant() {
         uploadedByOwner: true,
         recordedBy: { uid: user.uid, name: user.name },
       })
-      setDone({ applicationNumber, submittedAt: Date.now() }); setReviewing(false)
+      invalidateRentApprovalCache()
+      setDone({ applicationNumber, submittedAt: Date.now() })
+      setReviewing(false)
       showToast({ message: "Entry submitted successfully", type: "success" })
     } catch (err) {
       console.error(err)
@@ -149,7 +151,10 @@ export default function ManualEntryForTenant() {
   const projected = unit ? Math.max(0, unit.outstanding - (Number(form.amount) || 0)) : null
   const field = key => ({
     value: form[key],
-    onChange: event => setForm(value => ({ ...value, [key]: event.target.value })),
+    onChange: event => {
+      const nextValue = event.target.value
+      setForm(value => ({ ...value, [key]: nextValue }))
+    },
     className: 'w-full min-h-11',
   })
 
@@ -176,7 +181,7 @@ export default function ManualEntryForTenant() {
       </section> : <form className="rm-workspace-card grid gap-3 sm:grid-cols-2" onSubmit={event => { event.preventDefault(); if (selectedHouse) setReviewing(true) }}>
         <h2 className="font-semibold sm:col-span-2">Payment details</h2>
         <label className="text-sm font-semibold">House
-          <select required {...field('houseId')}><option value="">Select house</option>{houses.map(house => <option key={house.id} value={house.id}>{house.internalDoorNumber} · {house.tenantName}</option>)}</select>
+          <select aria-label="House" required {...field('houseId')}><option value="">Select house</option>{houses.map(house => <option key={house.id} value={house.id}>{house.internalDoorNumber} · {house.tenantName}</option>)}</select>
         </label>
         <label className="text-sm font-semibold">Rent month<input type="month" required {...field('month')} /></label>
         <label className="text-sm font-semibold">Amount received (₹)<input type="number" required min="1" {...field('amount')} /></label>

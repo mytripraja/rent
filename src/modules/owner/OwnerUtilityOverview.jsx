@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { listHouses } from '../../services/houseService'
-import { listWaterBillCycles, listWaterPaymentsForBill } from '../../services/waterBillService'
-import { listEbBillCycles, listEbPaymentsForBill } from '../../services/ebBillService'
+import { listWaterBillCycles, listWaterPaymentsForHouse } from '../../services/waterBillService'
+import { listEbBillCycles, listEbPaymentsForHouse } from '../../services/ebBillService'
 import ManualUtilityPaymentEntry from './ManualUtilityPaymentEntry'
 import BillShareTools from './BillShareTools'
 
@@ -25,16 +25,19 @@ export default function OwnerUtilityOverview({ utility }) {
   useEffect(() => {
     let current = true
     const listCycles = water ? listWaterBillCycles : listEbBillCycles
-    const listPayments = water ? listWaterPaymentsForBill : listEbPaymentsForBill
+    const listPayments = water ? listWaterPaymentsForHouse : listEbPaymentsForHouse
     async function load() {
       setError(false)
       const [houses, cycles] = await Promise.all([listHouses(), listCycles()])
       const selected = cycles.find(cycle => cycle.id === cycleId) || cycles[0]
       const related = selected ? cycles.filter(cycle => cycle.id === selected.id || (cycle.cycleLabel && cycle.cycleLabel === selected.cycleLabel)) : []
-      const bills = await Promise.all(related.map(async cycle => ({
+      const houseIds = [...new Set(related.filter(cycle => !isDirect(cycle)).flatMap(cycle => (cycle.shares || []).map(share => share.houseId)))]
+        .filter(id => houses.some(house => house.id === id))
+      const payments = (await Promise.all(houseIds.map(listPayments))).flat()
+      const bills = related.map(cycle => ({
         ...cycle,
-        payments: isDirect(cycle) ? [] : await listPayments(cycle.id),
-      })))
+        payments: isDirect(cycle) ? [] : payments.filter(payment => payment.billId === cycle.id),
+      }))
       if (current) setData({ houses, cycles, bills, selected })
     }
     load().catch(() => { if (current) setError(true) })

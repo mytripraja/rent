@@ -12,7 +12,7 @@ import { getPaymentProofUrl } from '../../services/cloudinaryService'
 import { listHouses } from '../../services/houseService'
 import { listRentHistory } from '../../services/rentService'
 
-export default function RentApprovalQueue() {
+export default function RentApprovalQueue({ onPendingCount }) {
   const { user } = useAuth()
   const { state } = useLocation()
   const [proofUrls, setProofUrls] = useState({})
@@ -30,7 +30,7 @@ export default function RentApprovalQueue() {
 
   const [ledger, setLedger] = useState(null)
   const [search, setSearch] = useState('')
-  const [reviewing, setReviewing] = useState(null)
+  const [reviewing, setReviewing] = useState(state?.paymentId || null)
   const [confirming, setConfirming] = useState(null)
   const [proofError, setProofError] = useState('')
   const [acting, setActing] = useState(false)
@@ -62,7 +62,9 @@ export default function RentApprovalQueue() {
       approvals.forEach(p => { if (p._house) hMap[p.houseId] = p._house })
       setHouseMap(hMap)
       const selectedIds = new Set(houseList.map(house => house.id))
-      setPending(approvals.filter(payment => selectedIds.has(payment.houseId)))
+      const scoped = approvals.filter(payment => selectedIds.has(payment.houseId))
+      setPending(scoped)
+      onPendingCount?.(scoped.filter(payment => payment.month === currentMonthStr()).length)
       loadOwnerRentLedger(houseList).then(setLedger).catch(() => setLedger(null))
       // Show approvals as soon as they arrive; config is only needed for late-fee
       // calculation and must never block the approval list.
@@ -204,7 +206,7 @@ export default function RentApprovalQueue() {
           </section>
         </div>
       </div> : <>
-        <div className="ov-metrics">
+        <div className="ov-metrics rm-approval-metrics">
           <section className="rm-workspace-card"><p className="text-ink-soft">Pending approval</p><strong>{money(pendingAmount)}</strong><small>{monthQueue.length} submissions</small></section>
           <section className="rm-workspace-card"><p className="text-ink-soft">Rent received</p><strong>{rent ? money(rent.received) : '—'}</strong><small>Approved receipts only</small></section>
           <section className="rm-workspace-card"><p className="text-ink-soft">Outstanding rent</p><strong>{rent ? money(rent.outstanding) : '—'}</strong><small>Includes pending rent</small></section>

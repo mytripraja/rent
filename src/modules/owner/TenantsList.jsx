@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Search, SlidersHorizontal, ChevronRight, Users, Home, Clock3, Sparkles, Share2, X } from 'lucide-react'
@@ -65,12 +66,10 @@ export default function TenantsList({ onSelectHouse }) {
       <div>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-ink">Tenants</h2>
+            <h1 className="rm-workspace-heading">Tenants</h1>
             <p className="text-sm text-ink-soft mt-0.5">{current.length} current · {old.length} past · {pending.length} pending</p>
           </div>
-          <div className="hidden sm:flex items-center gap-1.5 text-xs text-ink-soft bg-paper-raised border border-[var(--rm-border)] rounded-full px-3 py-1.5">
-            <Users size={14} /> {current.length + old.length} records
-          </div>
+          <Link to="/owner/houses" state={{ assign: true }} className="ov-primary inline-flex items-center">+ Add tenant</Link>
         </div>
       </div>
 
@@ -106,7 +105,6 @@ export default function TenantsList({ onSelectHouse }) {
         </div>
       </div>
 
-      {!loading && !error && <div className="flex items-center gap-2 rounded-2xl bg-brand/5 border border-brand/10 px-3.5 py-2.5 text-xs text-ink-soft"><Sparkles size={14} className="text-brand shrink-0"/><span>Tap a tenant to open the complete household profile.</span></div>}
 
       {error && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-center">

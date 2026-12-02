@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Search, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Search } from 'lucide-react'
 import { listHouses } from '../../services/houseService'
 
 const MODES = [
@@ -18,6 +18,8 @@ export default function SearchBar({ onSelectHouse }) {
   const [mode, setMode] = useState('all')
   const [open, setOpen] = useState(false)
   const wrapRef = useRef(null)
+  const fieldRef = useRef(null)
+  const id = useId()
 
   useEffect(() => {
     let active = true
@@ -29,8 +31,19 @@ export default function SearchBar({ onSelectHouse }) {
     function handleClick(e) {
       if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
     }
+    const handleKey = event => {
+      if (event.key === 'Escape') setOpen(false)
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && fieldRef.current?.offsetParent) {
+        event.preventDefault()
+        fieldRef.current.focus()
+      }
+    }
     document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleClick)
+      document.removeEventListener('keydown', handleKey)
+    }
   }, [])
 
   const normalize = (value) => String(value ?? '').toLowerCase().trim()
@@ -53,41 +66,28 @@ export default function SearchBar({ onSelectHouse }) {
     setOpen(false)
   }
 
-  const selectedLabel = MODES.find(([id]) => id === mode)?.[1] || 'All'
-
   return (
-    <div ref={wrapRef} className="relative w-full max-w-md">
-      <div className="flex items-center gap-1.5">
-        <div className="relative flex-1">
-          <label htmlFor="global-search" className="sr-only">Search rental manager</label>
-          <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
-          <input
-            id="global-search"
-            value={term}
-            onChange={(e) => { setTerm(e.target.value); setOpen(true) }}
-            onFocus={() => setOpen(true)}
-            placeholder={`Search ${selectedLabel.toLowerCase()}…`}
-            role="combobox"
-            aria-expanded={open && results.length > 0}
-            aria-controls="global-search-results"
-            aria-autocomplete="list"
-            className="w-full border border-brass/30 rounded-lg pl-8 pr-3 py-2 text-sm bg-paper-raised text-ink focus:outline-none focus:ring-2 focus:ring-brand"
-          />
-        </div>
-        <select
-          aria-label="Search field"
-          value={mode}
-          onChange={(e) => { setMode(e.target.value); setOpen(true) }}
-          className="h-9 max-w-[132px] border border-brass/30 rounded-lg px-2 text-xs bg-paper-raised text-ink"
-          title="Choose what to search"
-        >
-          {MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select>
-        <SlidersHorizontal size={15} className="text-ink-soft hidden sm:block" aria-hidden="true" />
-      </div>
-
-      {open && results.length > 0 && (
-        <div id="global-search-results" role="listbox" className="absolute mt-1 right-0 w-full sm:w-[420px] bg-paper-raised border border-brass/25 rounded-lg shadow-lg z-50 overflow-hidden">
+    <div ref={wrapRef} className="rm-workspace-search">
+      <label htmlFor={id} className="sr-only">Search your workspace</label>
+      <Search size={16} className="rm-workspace-search-icon" aria-hidden="true" />
+      <input
+        id={id} ref={fieldRef} value={term} placeholder="Search your workspace"
+        onChange={event => { setTerm(event.target.value); setOpen(true) }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={event => { if (event.key === 'Enter' && results.length === 1) select(results[0]) }}
+        aria-expanded={open} aria-controls={id + '-results'} role="combobox"
+      />
+      <kbd aria-hidden="true">Ctrl K</kbd>
+      {open && (
+        <div id={id + '-results'} className="rm-workspace-search-results">
+          <label className="flex items-center justify-between gap-2 p-2 text-xs text-ink-soft">
+            Search field
+            <select value={mode} onChange={event => setMode(event.target.value)}>
+              {MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          <div role="listbox" aria-label="Matching houses">
+          {!results.length && q && <p className="px-3 py-2 text-xs text-ink-soft">No matching houses.</p>}
           {results.map((h) => (
             <button
               key={h.id}
@@ -100,6 +100,7 @@ export default function SearchBar({ onSelectHouse }) {
               <span className="text-xs text-ink-soft shrink-0">{h.status}</span>
             </button>
           ))}
+          </div>
         </div>
       )}
     </div>

@@ -2,6 +2,7 @@ import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { render, screen, within, fireEvent } from '@testing-library/react'
 import OwnerHome from '../modules/owner/OwnerHome'
+import { summarizeOwnerRent } from '../services/ownerRentLedger'
 import { currentMonthStr } from '../services/rentService'
 
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { name: 'Test Owner' } }) }))
@@ -13,7 +14,10 @@ vi.mock('../services/rentService', () => ({
   listRentHistory: async () => [{ month: currentMonthStr(), amount: 1000, status:'approved' }, { month: currentMonthStr(), amount: 500, status:'waiting_approval' }]
 }))
 vi.mock('../services/noticeService', () => ({ listActiveNoticesForHouses: async () => [] }))
-vi.mock('../services/complaintService', () => ({ listAllComplaints: async () => [] }))
+vi.mock('../services/configService', () => ({ getActivePropertyId: () => 'test-property' }))
+vi.mock('../services/maintenanceService', () => ({ listAllRequests: async () => [] }))
+vi.mock('../services/waterBillService', () => ({ listWaterBillCycles: async () => [], listWaterPaymentsForHouse: async () => [] }))
+vi.mock('../services/ebBillService', () => ({ listEbBillCycles: async () => [], listEbPaymentsForHouse: async () => [] }))
 
 it('renders the signed-in owner design with ledger data and opens the real payment workflow', async () => {
   const navigate = vi.fn()
@@ -24,4 +28,35 @@ it('renders the signed-in owner design with ledger data and opens the real payme
   }
   fireEvent.click(screen.getByRole('button',{name:'Add payment'}))
   expect(navigate).toHaveBeenCalledWith('manualEntry', { month: currentMonthStr() })
+})
+
+it('reconciles partial and pending payments by house without offsetting another house’s balance', () => {
+  const month = currentMonthStr()
+  const rows = [
+    { id: 'A', status: 'occupied', rentAmount: 5000, history: [], payments: [
+      { month, status: 'approved', amount: 2000 },
+      { month, status: 'approved', amount: 4000 },
+    ] },
+    { id: 'B', status: 'occupied', rentAmount: 4000, history: [], payments: [
+      { month, status: 'approved', amount: 1000 },
+      { month, status: 'waiting_approval', amount: 1500 },
+      { month, status: 'rejected', amount: 4000 },
+    ] },
+    { id: 'C', status: 'vacant', rentAmount: 6000, history: [], payments: [] },
+  ]
+  const totals = summarizeOwnerRent(rows, month)
+  expect(totals).toMatchObject({ expected: 9000, received: 7000, pending: 1500, outstanding: 3000, submissions: 1 })
+  expect(totals.rows.map(row => row.outstanding)).toEqual([0, 3000, 0])
+})
+
+it('uses the effective rent for historical months and respects the tracking start boundary', () => {
+  const house = {
+    id: 'A', status: 'occupied', rentAmount: 6000, rentTrackingStartMonth: '2024-02',
+    history: [{ movedInAt: new Date(2023, 9, 1).getTime(), name: 'Tenant', rentAmount: 4500 }],
+    rentIncreaseHistory: [{ effectiveMonth: '2024-04', fromAmount: 4500, toAmount: 6000 }],
+    payments: [],
+  }
+  expect(summarizeOwnerRent([house], '2024-01').expected).toBe(0)
+  expect(summarizeOwnerRent([house], '2024-03').expected).toBe(4500)
+  expect(summarizeOwnerRent([house], '2024-04').expected).toBe(6000)
 })

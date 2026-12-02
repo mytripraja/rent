@@ -1,8 +1,9 @@
+import { useLocation } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { Megaphone, Share2, Trash2, GitBranch, Link2, Search, X, CalendarDays, Clock3 } from 'lucide-react'
 import { listHouses } from '../../services/houseService'
 import { createNotice, listAllNoticesForHouses, deleteNotice, ensureNoticePublicShare, linkNotices } from '../../services/noticeService'
-import { getTemplates, updateTemplates } from '../../services/configService'
+import { getActivePropertyId, getTemplates, updateTemplates } from '../../services/configService'
 import NoticeBanner from '../shared/NoticeBanner'
 import NoticeShareModal from './NoticeShareModal'
 import ConfirmDialog from '../shared/ui/ConfirmDialog'
@@ -29,11 +30,13 @@ const blankForm = {
 
 export default function NoticeManager() {
   const { user } = useAuth()
+  const { state } = useLocation()
+  const [composerOpen, setComposerOpen] = useState(Boolean(state?.preselectHouses?.length))
   const { showToast } = useToast()
   const [houses, setHouses] = useState([])
   const [notices, setNotices] = useState([])
   const [templates, setTemplates] = useState([])
-  const [form, setForm] = useState(blankForm)
+  const [form, setForm] = useState(() => state?.preselectHouses?.length ? { ...blankForm, audience: 'select', selectedHouseIds: state.preselectHouses } : blankForm)
   const [saving, setSaving] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
   const [shareNotice, setShareNotice] = useState(null)
@@ -47,17 +50,22 @@ export default function NoticeManager() {
   const [templateTamilTitle, setTemplateTamilTitle] = useState('')
   const [templateTamilBody, setTemplateTamilBody] = useState('')
 
-  useEffect(() => { refresh() }, [])
+  useEffect(() => {
+    refresh().then(rows => {
+      if (state?.noticeId) setDetailNotice(rows.find(notice => notice.id === state.noticeId) || null)
+    }).catch(() => showToast({ message: 'Could not load notices.', type: 'error' }))
+  }, [])
 
   async function refresh() {
     const propertyHouses = await listHouses()
     setHouses(propertyHouses)
     const [noticeRows, templateRows] = await Promise.all([
-      listAllNoticesForHouses(propertyHouses.map(h => h.id), propertyHouses[0]?.propertyId || null),
+      listAllNoticesForHouses(propertyHouses.map(h => h.id), getActivePropertyId() || 'default'),
       getTemplates(),
     ])
     setNotices(noticeRows)
     setTemplates(templateRows)
+    return noticeRows
   }
 
   function toggleHouse(houseId) {
@@ -100,6 +108,7 @@ export default function NoticeManager() {
 
 
   function continueNotice(notice) {
+    setComposerOpen(true)
     const nextNumber = Number(notice.updateNumber || 1) + 1
     const next = {
       ...blankForm,
@@ -158,7 +167,7 @@ export default function NoticeManager() {
       const result = await createNotice({
         type: form.type, title: form.title, category: form.category, message: form.message,
         windowText: form.windowText, durationHours: form.durationHours ? Number(form.durationHours) : null,
-        targetHouseIds, createdBy: { uid: user?.uid, name: user?.name }, propertyId: houses[0]?.propertyId || 'default', scheduledAt,
+        targetHouseIds, createdBy: { uid: user?.uid, name: user?.name }, propertyId: getActivePropertyId() || 'default', scheduledAt,
         happenedAt: form.happenedAt ? new Date(form.happenedAt).getTime() : null,
         expectedResolutionAt: form.expectedResolutionAt ? new Date(form.expectedResolutionAt).getTime() : null,
         resolvedAt: form.resolvedAt ? new Date(form.resolvedAt).getTime() : null,
@@ -174,6 +183,7 @@ export default function NoticeManager() {
       if (form.linkedNoticeIds.length) await linkNotices(result.id, form.linkedNoticeIds)
       const selectedHomes = targetHouseIds === 'all' ? [] : houses.filter(h => Array.isArray(targetHouseIds) && targetHouseIds.includes(h.id)).map(h => h.internalDoorNumber).filter(Boolean)
       setForm(blankForm)
+      setComposerOpen(false)
       showToast({ message: 'Announcement posted successfully', type: 'success' })
       setShareNotice({ id: result.id, ...form, targetHouseIds, imageUrl: result.imageUrl, shareUrl: result.shareUrl, updateNumber: result.updateNumber, continuationLabel: result.continuationLabel, affectedHomes: selectedHomes })
       refresh()
@@ -200,16 +210,16 @@ export default function NoticeManager() {
     }
   }
 
-  return <div className="space-y-8">
-    <div>
-      <h2 className="text-lg font-semibold text-ink">Announcements & notices</h2>
-      <p className="text-sm text-ink-soft">Create a normal notice or a detailed incident update. You can target only selected houses or all houses.</p>
-    </div>
+  return <div className="space-y-4">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <div><h1 className="rm-workspace-heading">Notices</h1><p className="rm-workspace-subtitle">Announcements for the selected property</p></div>
+      <button type="button" className="ov-primary" aria-expanded={composerOpen} onClick={() => setComposerOpen(value => !value)}>{composerOpen ? 'Close composer' : '+ Create notice'}</button>
+    </header>
 
-    <form onSubmit={submit} className="bg-paper-raised rounded-2xl border border-brass/20 shadow-sm p-4 sm:p-5 space-y-4 max-w-3xl">
+    {composerOpen && <form onSubmit={submit} className="rm-workspace-card space-y-4 max-w-3xl">
       <div className="flex items-center gap-2 text-brand"><Megaphone size={18}/><span className="text-sm font-bold">Create announcement</span></div>
       {templates.length > 0 && <select onChange={handleTemplateSelect} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm bg-paper"><option value="">Use a template (optional)</option>{templates.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</select>}
-      <details className="rounded-xl border border-brass/20 bg-paper p-3"><summary className="cursor-pointer text-sm font-semibold text-ink">Create my own reusable notice template</summary><div className="mt-3 space-y-2"><input value={templateTitle} onChange={e=>setTemplateTitle(e.target.value)} placeholder="Template title" className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" required/><select value={templateType} onChange={e=>setTemplateType(e.target.value)} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"><option value="general">General</option><option value="eb">EB / power</option><option value="water">Water</option><option value="urgent">Urgent</option><option value="other">Other</option></select><input value={templateWindow} onChange={e=>setTemplateWindow(e.target.value)} placeholder="Default time window (optional)" className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><textarea value={templateBody} onChange={e=>setTemplateBody(e.target.value)} placeholder="English message" rows={3} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" required/><input value={templateTamilTitle} onChange={e=>setTemplateTamilTitle(e.target.value)} placeholder="Tamil title (optional)" className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><textarea value={templateTamilBody} onChange={e=>setTemplateTamilBody(e.target.value)} placeholder="Tamil message (optional)" rows={2} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><button type="button" onClick={() => saveCustomTemplate({ preventDefault: () => {} })} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white">Save template</button></div></details>
+      <details className="rounded-xl border border-brass/20 bg-paper p-3"><summary className="cursor-pointer text-sm font-semibold text-ink">Create my own reusable notice template</summary><div className="mt-3 space-y-2"><input value={templateTitle} onChange={e=>setTemplateTitle(e.target.value)} placeholder="Template title" className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><select value={templateType} onChange={e=>setTemplateType(e.target.value)} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"><option value="general">General</option><option value="eb">EB / power</option><option value="water">Water</option><option value="urgent">Urgent</option><option value="other">Other</option></select><input value={templateWindow} onChange={e=>setTemplateWindow(e.target.value)} placeholder="Default time window (optional)" className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><textarea value={templateBody} onChange={e=>setTemplateBody(e.target.value)} placeholder="English message" rows={3} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><input value={templateTamilTitle} onChange={e=>setTemplateTamilTitle(e.target.value)} placeholder="Tamil title (optional)" className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><textarea value={templateTamilBody} onChange={e=>setTemplateTamilBody(e.target.value)} placeholder="Tamil message (optional)" rows={2} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm"/><button type="button" onClick={() => saveCustomTemplate({ preventDefault: () => {} })} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white">Save template</button></div></details>
 
       <div className="grid sm:grid-cols-2 gap-3">
         <input required placeholder="Title — e.g. Power cut in G1 & F3" value={form.title} onChange={e => updateEnglishField('title', e.target.value)} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" />
@@ -249,7 +259,7 @@ export default function NoticeManager() {
       <div className="grid sm:grid-cols-2 gap-3"><input placeholder="Time window (e.g. 10 AM – 2 PM)" value={form.windowText} onChange={e => setForm({...form,windowText:e.target.value})} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" /><input type="number" min="1" placeholder="Auto-expire after hours" value={form.durationHours} onChange={e => setForm({...form,durationHours:e.target.value})} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" /></div>
       <div className="border border-brass/20 p-3 rounded-xl bg-paper"><label className="flex items-center gap-2 text-sm font-medium text-ink"><input type="checkbox" checked={form.isScheduled} onChange={e => setForm({...form,isScheduled:e.target.checked})}/> Schedule for later</label>{form.isScheduled && <div className="flex gap-2 mt-2"><input type="date" required value={form.scheduledDate} onChange={e => setForm({...form,scheduledDate:e.target.value})} className="flex-1 border border-brass/30 rounded-lg px-3 py-2 text-sm"/><input type="time" required value={form.scheduledTime} onChange={e => setForm({...form,scheduledTime:e.target.value})} className="flex-1 border border-brass/30 rounded-lg px-3 py-2 text-sm"/></div>}</div>
       <button disabled={saving} className="w-full bg-brand text-white py-3 rounded-xl text-sm font-bold disabled:opacity-60">{saving ? 'Posting…' : 'Create & post announcement'}</button>
-    </form>
+    </form>}
 
     <div>
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-3 max-w-4xl"><div><h3 className="text-sm font-semibold text-ink">All notices</h3><p className="text-xs text-ink-soft mt-1">Search by title, content, category, or date. Click Details to see the complete record.</p></div><label className="relative w-full sm:w-80"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft"/><input value={noticeSearch} onChange={e=>setNoticeSearch(e.target.value)} placeholder="Search title, content, 2026, 30-09-2026…" className="w-full border border-[var(--rm-border)] rounded-xl pl-9 pr-3 py-2.5 text-sm bg-paper"/></label></div>
@@ -258,7 +268,7 @@ export default function NoticeManager() {
     {detailNotice && <NoticeDetailModal notice={detailNotice} onClose={()=>setDetailNotice(null)} />}
     {linkingNotice && <NoticeLinkEditor notice={linkingNotice} notices={notices} onClose={()=>setLinkingNotice(null)} onSaved={refresh} />}
     {shareNotice && <NoticeShareModal notice={shareNotice} affectedHomes={shareNotice.affectedHomes || []} onClose={() => setShareNotice(null)} />}
-    <ConfirmDialog isOpen={!!deletingId} title="Delete Notice" message="Are you sure you want to delete this notice?" onConfirm={performDelete} onCancel={() => setDeletingId(null)} confirmText="Delete" danger />
+    <ConfirmDialog open={!!deletingId} title="Delete Notice" message="Are you sure you want to delete this notice?" onConfirm={performDelete} onClose={() => setDeletingId(null)} confirmText="Delete" variant="danger" />
   </div>
 }
 

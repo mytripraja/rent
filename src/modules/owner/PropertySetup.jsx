@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { listHouses, createHouse, updateHouse } from '../../services/houseService'
 import { useToast } from '../shared/ui/Toast'
 import { uploadSigned } from '../../services/cloudinaryService'
@@ -8,6 +9,7 @@ const EMPTY_FORM = { govtDoorNumber: '', internalDoorNumber: '', floor: '', ebNu
 
 export default function PropertySetup() {
   const { showToast } = useToast()
+  const { state } = useLocation()
   const [houses, setHouses] = useState([])
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
@@ -16,13 +18,18 @@ export default function PropertySetup() {
   const [activeProperty, setActiveProperty] = useState(null)
 
   useEffect(() => {
-    refresh()
+    refresh().then(rows => {
+      const house = rows?.find(item => item.id === state?.editHouseId)
+      if (house) handleEdit(house)
+    })
     getProperties().then(list => { const id = getActivePropertyId() || 'default'; setActiveProperty(list.find(p => p.id === id) || list[0] || null) }).catch(() => {})
   }, [])
 
   async function refresh() {
     try {
-      setHouses(await listHouses())
+      const rows = await listHouses()
+      setHouses(rows)
+      return rows
     } catch (err) {
       console.error(err)
       showToast({ message: 'Could not load houses: ' + (err.message || 'Unknown error'), type: 'error' })

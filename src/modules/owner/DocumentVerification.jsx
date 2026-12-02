@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { listDocumentsForHouses, getDocumentViewUrl, verifyDocument, requestReupload, getExpiringDocumentsForHouses } from '../../services/documentService'
-import { listOwnerHousesSecure } from '../../services/houseService'
+import { listHouses } from '../../services/houseService'
 import { useToast } from '../shared/ui/Toast'
 
 export default function DocumentVerification() {
   const [docs, setDocs] = useState([])
+  const [search, setSearch] = useState('')
   const [expiringDocs, setExpiringDocs] = useState([])
   const [houses, setHouses] = useState([])
   const [loadingId, setLoadingId] = useState(null)
@@ -17,7 +18,7 @@ export default function DocumentVerification() {
   }, [])
 
   async function refresh() {
-    listOwnerHousesSecure().then(async (accessibleHouses) => {
+    listHouses().then(async (accessibleHouses) => {
       setHouses(accessibleHouses)
       const houseIds = accessibleHouses.map((h) => h.id)
       const [documents, expiring] = await Promise.all([
@@ -78,7 +79,10 @@ export default function DocumentVerification() {
     }
   }
 
-  const grouped = docs.reduce((acc, d) => {
+  const query = search.trim().toLowerCase()
+  const matching = docs.filter(document => [document.residentName, document.docType, houseLabel(document.houseId)]
+    .some(value => String(value || '').toLowerCase().includes(query)))
+  const grouped = matching.reduce((acc, d) => {
     acc[d.houseId] = acc[d.houseId] || []
     acc[d.houseId].push(d)
     return acc
@@ -87,9 +91,13 @@ export default function DocumentVerification() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-ink">Document Verification</h2>
+        <h1 className="rm-workspace-heading">Documents</h1>
         <p className="text-sm text-ink-soft">Aadhaar / ration card uploads — visible to you only.</p>
       </div>
+
+      <label className="block max-w-md text-sm font-semibold">Find a document
+        <input type="search" className="mt-2 w-full" placeholder="Resident, document type or house" value={search} onChange={event => setSearch(event.target.value)} />
+      </label>
 
       {expiringDocs.length > 0 && (
         <div className="bg-stamp-amber/10 border border-stamp-amber/30 rounded-lg p-3">
@@ -105,7 +113,7 @@ export default function DocumentVerification() {
       )}
 
       {Object.keys(grouped).length === 0 && (
-        <p className="text-sm text-ink-soft">No documents uploaded yet.</p>
+        <p className="text-sm text-ink-soft">{docs.length ? 'No documents match this search.' : 'No documents uploaded yet.'}</p>
       )}
 
       <div className="space-y-5">

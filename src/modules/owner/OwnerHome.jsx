@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { BadgeCheck, CalendarDays, ChevronRight, CircleAlert, CircleCheck, CirclePlus, Megaphone, PencilLine, Receipt, Upload, UserPlus, Wrench } from 'lucide-react'
 import { listActiveNoticesForHouses } from '../../services/noticeService'
 import { listAllRequests } from '../../services/maintenanceService'
-import { listEbBillCycles, listEbPaymentsForBill } from '../../services/ebBillService'
-import { listWaterBillCycles, listWaterPaymentsForBill } from '../../services/waterBillService'
+import { listEbBillCycles, listEbPaymentsForHouse } from '../../services/ebBillService'
+import { listWaterBillCycles, listWaterPaymentsForHouse } from '../../services/waterBillService'
 import { currentMonthStr } from '../../services/rentService'
 import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
 import { getActivePropertyId } from '../../services/configService'
@@ -25,25 +25,29 @@ function periods() {
   })
 }
 
-async function loadUtilityBalances(listCycles, listPayments) {
-  const cycles = (await listCycles()).filter(cycle => cycle.paymentEnabled !== false && cycle.billingMode !== 'individual-house')
-  return Promise.all(cycles.map(async cycle => {
-    const payments = await listPayments(cycle.id)
+async function loadUtilityBalances(listCycles, listPaymentsForHouse, houseIds) {
+  const [propertyCycles, paymentsByHouse] = await Promise.all([
+    listCycles(), Promise.all(houseIds.map(listPaymentsForHouse)),
+  ])
+  const propertyPayments = paymentsByHouse.flat()
+  const cycles = propertyCycles.filter(cycle => cycle.paymentEnabled !== false && cycle.billingMode !== 'individual-house')
+  return cycles.map(cycle => {
+    const payments = propertyPayments.filter(payment => payment.billId === cycle.id)
     const approvedByHouse = new Map()
     for (const payment of payments) {
       if (payment.status === 'approved') approvedByHouse.set(payment.houseId, (approvedByHouse.get(payment.houseId) || 0) + (Number(payment.amount) || 0))
     }
     const balance = (cycle.shares || []).reduce((total, share) => total + Math.max(0, (Number(share.shareAmount) || 0) - (approvedByHouse.get(share.houseId) || 0)), 0)
     return { balance, month: cycle.createdAt ? new Date(cycle.createdAt).toISOString().slice(0, 7) : null }
-  }))
+  })
 }
 
 function recentActivity(data) {
   const notices = (data.notices || []).map(notice => ({
-    id: 'notice-' + notice.id, icon: Megaphone, title: notice.title || notice.message, date: notice.createdAt, target: 'notices', detail: 'Announcements',
+    id: 'notice-' + notice.id, icon: Megaphone, title: notice.title || notice.message, date: notice.createdAt, target: 'notices', detail: 'Announcements', options: { noticeId: notice.id },
   }))
   const requests = (data.requests || []).map(request => ({
-    id: 'maintenance-' + request.id, icon: Wrench, title: request.title || request.description, date: request.createdAt, target: 'maintenance', detail: request.status?.replaceAll('_', ' '),
+    id: 'maintenance-' + request.id, icon: Wrench, title: request.title || request.description, date: request.createdAt, target: 'maintenance', detail: request.status?.replaceAll('_', ' '), options: { requestId: request.id },
   }))
   const payments = data.houses.flatMap(house => house.payments.filter(payment => ['approved', 'waiting_approval'].includes(payment.status)).map(payment => {
     const approved = payment.status === 'approved'
@@ -51,13 +55,13 @@ function recentActivity(data) {
     return {
       id: 'payment-' + payment.id, icon: approved ? CircleCheck : Upload, title: door + (approved ? ' · Rent approved' : ' · Payment proof submitted'),
       date: approved ? payment.approvedAt || payment.submittedAt : payment.submittedAt, target: approved ? 'reports' : 'approvals', detail: currency(Number(payment.amount) || 0),
-      options: { month: payment.month },
+      options: approved ? { month: payment.month } : { month: payment.month, paymentId: payment.id },
     }
   }))
   return [...notices, ...requests, ...payments].filter(item => item.date && item.title).sort((a, b) => b.date - a.date).slice(0, 4)
 }
 
-export default function OwnerHome({ onNavigate }) {
+export default function OwnerHome({ onNavigate, onPendingCount }) {
   const { user } = useAuth()
   const [state, setState] = useState({ status: 'loading' })
   const [retry, setRetry] = useState(0)
@@ -69,19 +73,20 @@ export default function OwnerHome({ onNavigate }) {
       const houses = await loadOwnerRentLedger()
       if (!current) return
       setState({ status: 'ready', data: { houses } })
+      onPendingCount?.(summarizeOwnerRent(houses, currentMonthStr()).submissions)
       const ids = houses.map(house => house.id)
       const propertyId = getActivePropertyId() || 'default'
       const [notices, requests, water, eb] = await Promise.allSettled([
         ids.length ? listActiveNoticesForHouses(ids, propertyId) : [],
         ids.length ? listAllRequests('all', ids) : [],
-        loadUtilityBalances(listWaterBillCycles, listWaterPaymentsForBill),
-        loadUtilityBalances(listEbBillCycles, listEbPaymentsForBill),
+        loadUtilityBalances(listWaterBillCycles, listWaterPaymentsForHouse, ids),
+        loadUtilityBalances(listEbBillCycles, listEbPaymentsForHouse, ids),
       ])
       if (current) setState({ status: 'ready', data: { houses, notices: notices.value, requests: requests.value, water: water.value, eb: eb.value, activityFailed: notices.status === 'rejected' || requests.status === 'rejected' } })
     }
     load().catch(() => { if (current) setState({ status: 'error' }) })
     return () => { current = false }
-  }, [retry])
+  }, [retry, onPendingCount])
 
   if (state.status === 'error') return <p role="alert">Couldn’t load the dashboard. <button className="ov-link" onClick={() => { setState({ status: 'loading' }); setRetry(attempt => attempt + 1) }}>Retry</button></p>
   if (state.status === 'loading') return <p role="status">Loading your property dashboard…</p>
@@ -128,7 +133,7 @@ export default function OwnerHome({ onNavigate }) {
       <div><span>{currency(summary.outstanding)} outstanding</span><small>{occupancy}</small></div>
     </section>
 
-    <div className="ov-row">
+    <div className="ov-row ov-rent-row">
       <section className="ov-desktop ov-collection">
         <header><h2>Rent collection</h2><button className="ov-link" onClick={() => open('reports', { month })}>View report →</button></header>
         <header><small>Received as a share of expected rent</small><small className="ov-accent">{period.short} · {rate}</small></header>

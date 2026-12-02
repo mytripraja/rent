@@ -114,3 +114,12 @@
   }
   .ov-activity-item { min-height: 44px; }
 }
+
+.ov-mobile-summary progress { appearance: none; border: 0; border-radius: 10px; background: var(--rm-border); overflow: hidden; }
+.ov-mobile-summary progress::-webkit-progress-bar { background: var(--rm-border); border-radius: 10px; }
+.ov-mobile-summary progress::-webkit-progress-value { background: var(--rm-brand-forest); border-radius: 10px; }
+.ov-mobile-summary progress::-moz-progress-bar { background: var(--rm-brand-forest); border-radius: 10px; }
+.ov-rent-row { align-items: stretch; }
+@media (min-width: 768px) {
+  .owner-overview header > .ov-link { min-height: 28px; }
+}
