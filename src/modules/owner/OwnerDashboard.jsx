@@ -41,7 +41,7 @@ import { logout } from '../../services/authService'
 import { useAuth } from '../../context/AuthContext'
 
 const TABS = [
-  { id: 'home', route: 'home', label: 'Overview', mobileLabel: 'Home', icon: Home, group: 'Daily' },
+  { id: 'home', route: 'home', label: 'Dashboard', mobileLabel: 'Home', icon: Home, group: 'Daily' },
   { id: 'houses', route: 'houses', label: 'Houses', mobileLabel: 'Houses', icon: DoorOpen, group: 'Daily' },
   { id: 'tenants', route: 'tenants', label: 'Tenants', mobileLabel: 'Tenants', icon: Users, group: 'Daily' },
   { id: 'approvals', route: 'approvals', label: 'Rent approvals', mobileLabel: 'Approvals', icon: CheckCircle2, group: 'Money' },
@@ -156,12 +156,12 @@ export default function OwnerDashboard() {
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-72px)]">
+      <div className="rm-owner-body flex min-h-[calc(100vh-72px)]">
         <aside className="rm-owner-sidebar hidden lg:flex w-[216px] shrink-0 border-r border-[var(--rm-border)] bg-paper-raised sticky top-[72px] h-[calc(100vh-72px)] overflow-y-auto">
           <div className="w-full p-4">
             <div className="px-3 pb-4 mb-2 border-b border-[var(--rm-border)]">
-              <div className="text-[11px] font-bold uppercase tracking-[.13em] text-ink-soft">Property workspace</div>
-              <div className="mt-1 text-sm font-semibold">Daily operations & property finance</div>
+              <div className="mb-5 flex items-center gap-2 text-lg font-semibold"><Home size={22}/>Rental Manager</div><div className="text-xs text-ink-soft">OWNER WORKSPACE</div>
+              <div className="mt-1 text-sm font-semibold">{user?.name}</div>
             </div>
             {GROUPS.map(group => {
               const items = TABS.filter(t => t.group === group)

@@ -9,17 +9,7 @@ import { listWaterBillCycles, listWaterPaymentsForBill } from '../../services/wa
 import { listExpenses } from '../../services/expenseService'
 import { useToast } from '../shared/ui/Toast'
 
-function monthRange(month) {
-  const [year, monthNumber] = month.split('-').map(Number)
-  return { start: new Date(year, monthNumber - 1, 1).getTime(), end: new Date(year, monthNumber, 0, 23, 59, 59, 999).getTime() }
-}
-
-function activeInMonth(entry, month) {
-  const { start, end } = monthRange(month)
-  const movedIn = Number(entry.movedInAt || 0)
-  const movedOut = entry.movedOutAt == null ? null : Number(entry.movedOutAt)
-  return movedIn <= end && (movedOut == null || movedOut >= start)
-}
+import { activeInMonth } from '../../utils/rentPeriod'
 
 function money(value) { return `₹${Math.round(Number(value) || 0).toLocaleString('en-IN')}` }
 

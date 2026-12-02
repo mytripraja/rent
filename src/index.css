@@ -603,3 +603,11 @@ input, textarea, select { border-radius: 8px; }
 .rm-owner-topbar .text-white\/70 { color: var(--rm-text-secondary) !important; }
 .rm-owner-topbar .bg-white\/10 { color: var(--rm-brand-forest) !important; }
 .rm-owner-topbar .rm-owner-avatar { color: var(--rm-brand-forest) !important; }
+
+@media(min-width:1024px){
+  .rm-owner-shell .rm-owner-sidebar{position:fixed;top:0;left:0;width:240px;height:100dvh;z-index:45}
+  .rm-owner-shell .rm-owner-topbar,.rm-owner-shell .rm-owner-body{margin-left:240px}
+  .rm-owner-topbar>div{height:64px}
+  .rm-owner-sidebar button{padding:6px 10px}
+  .rm-owner-sidebar .truncate{white-space:normal}
+}
