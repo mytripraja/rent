@@ -1,19 +1,20 @@
 import { useEffect, useState } from 'react'
-import { AnimatePresence } from 'framer-motion'
-import { listPendingApprovals, approvePayment, rejectPayment, calculateLateFee } from '../../services/rentService'
-import { getCashReceivers } from '../../services/configService'
+import { useLocation } from 'react-router-dom'
+import { listPendingApprovals, approvePayment, rejectPayment, currentMonthStr } from '../../services/rentService'
+
 import { useAuth } from '../../context/AuthContext'
 import ConfirmDialog from '../shared/ui/ConfirmDialog'
 import { useToast } from '../shared/ui/Toast'
 import RentReceipt from '../shared/RentReceipt'
-import SwipeableApprovalCard from '../shared/ui/SwipeableApprovalCard'
+import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
 import { getPaymentProofUrl } from '../../services/cloudinaryService'
-import { triggerHaptic } from '../../utils/haptics'
+
 import { listHouses } from '../../services/houseService'
 import { listRentHistory } from '../../services/rentService'
 
 export default function RentApprovalQueue() {
   const { user } = useAuth()
+  const { state } = useLocation()
   const [proofUrls, setProofUrls] = useState({})
   const [pending, setPending] = useState([])
   const [loadingApprovals, setLoadingApprovals] = useState(true)
@@ -27,11 +28,16 @@ export default function RentApprovalQueue() {
   const [receiptPayment, setReceiptPayment] = useState(null)
   const { showToast } = useToast()
 
-  const [appConfig, setAppConfig] = useState(null)
-  const [view, setView] = useState('pending')
+  const [ledger, setLedger] = useState(null)
+  const [search, setSearch] = useState('')
+  const [reviewing, setReviewing] = useState(null)
+  const [confirming, setConfirming] = useState(null)
+  const [proofError, setProofError] = useState('')
+  const [acting, setActing] = useState(false)
+  const [view, setView] = useState(state?.view || 'pending')
   const [historyRows, setHistoryRows] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
-  const [historyMonth, setHistoryMonth] = useState(new Date().toISOString().slice(0, 7))
+  const [historyMonth, setHistoryMonth] = useState(state?.month || currentMonthStr())
 
   useEffect(() => { refresh() }, [])
 
@@ -42,7 +48,8 @@ export default function RentApprovalQueue() {
       const { getAppConfig } = await import('../../services/configService')
       // The approval API now returns the minimal house context with each waiting
       // payment, so the page no longer waits for a separate full house query.
-      const [approvals, houseList] = await Promise.all([listPendingApprovals(), listHouses()])
+      const houseList = await listHouses()
+      const approvals = await listPendingApprovals(houseList.map(house => house.id))
       setHistoryLoading(true)
       const historyResults = await Promise.all(houseList.map(async h => {
         try { return (await listRentHistory(h.id)).map(p => ({ ...p, _house: h })) }
@@ -51,13 +58,15 @@ export default function RentApprovalQueue() {
       setHistoryRows(historyResults.flat().sort((a,b) => Number(b.submittedAt || b.approvedAt || 0) - Number(a.submittedAt || a.approvedAt || 0)))
       setHistoryLoading(false)
       const configPromise = getAppConfig()
-      const hMap = {}
+      const hMap = Object.fromEntries(houseList.map(house => [house.id, house]))
       approvals.forEach(p => { if (p._house) hMap[p.houseId] = p._house })
       setHouseMap(hMap)
-      setPending(approvals)
+      const selectedIds = new Set(houseList.map(house => house.id))
+      setPending(approvals.filter(payment => selectedIds.has(payment.houseId)))
+      loadOwnerRentLedger(houseList).then(setLedger).catch(() => setLedger(null))
       // Show approvals as soon as they arrive; config is only needed for late-fee
       // calculation and must never block the approval list.
-      configPromise.then(config => { setReceivers(config.cashReceivers || []); setAppConfig(config) }).catch(() => {})
+      configPromise.then(config => { setReceivers(config.cashReceivers || []) }).catch(() => {})
     } catch (error) {
       console.error('Error fetching approvals', error)
       showToast({ message: 'Failed to fetch pending approvals', type: 'error' })
@@ -124,63 +133,107 @@ export default function RentApprovalQueue() {
   if (loadingApprovals) return <p role="status" className="text-sm text-ink-soft py-8 text-center">Loading pending rent approvals…</p>
   if (approvalError) return <div role="alert" className="p-4 text-red-700">{approvalError} <button className="underline ml-2" onClick={refresh}>Retry</button></div>
   async function openProof(payment) {
-    if (proofUrls[payment.id] || payment.proofUrl) return
-    try { const url = await getPaymentProofUrl('rentPayments', payment.id); setProofUrls(v => ({ ...v, [payment.id]: url })); window.open(url, '_blank', 'noopener,noreferrer') } catch (e) { console.error(e) }
+    setProofError('')
+    try {
+      const url = await getPaymentProofUrl('rentPayments', payment.id)
+      setProofUrls(value => ({ ...value, [payment.id]: url }))
+    } catch {
+      setProofError('Could not load payment proof. Try again.')
+    }
+  }
+
+  const money = amount => '₹' + Number(amount || 0).toLocaleString('en-IN')
+  const monthLabel = new Date(historyMonth + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+  const rent = ledger ? summarizeOwnerRent(ledger, historyMonth) : null
+  const monthQueue = pending.filter(payment => payment.month === historyMonth)
+  const pendingAmount = monthQueue.reduce((total, payment) => total + (Number(payment.amount) || 0), 0)
+  const records = (view === 'pending' ? monthQueue : historyRows.filter(payment => payment.month === historyMonth && (view === 'history' || payment.status === view)))
+    .filter(payment => {
+      const house = houseMap[payment.houseId]
+      return [house?.internalDoorNumber, house?.tenantName, payment.month, payment.applicationNumber, payment.id]
+        .some(value => String(value || '').toLowerCase().includes(search.trim().toLowerCase()))
+    })
+  const payment = pending.find(entry => entry.id === reviewing)
+  const house = houseMap[payment?.houseId]
+  const unitRent = rent?.rows.find(row => row.id === payment?.houseId)
+  const proof = payment && (proofUrls[payment.id] || payment.proofUrl)
+  const title = entry => {
+    const unit = houseMap[entry.houseId]
+    return (unit?.internalDoorNumber || entry.houseId) + ' · ' + (unit?.tenantName || 'Tenant')
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold text-ink">Rent approvals & history</h2><div className="flex rounded-xl border border-[var(--rm-border)] p-1 bg-paper-raised"><button onClick={() => setView('pending')} className={`px-3 py-2 rounded-lg text-sm ${view === 'pending' ? 'bg-brand text-white' : 'text-ink-soft'}`}>Pending ({pending.length})</button><button onClick={() => setView('history')} className={`px-3 py-2 rounded-lg text-sm ${view === 'history' ? 'bg-brand text-white' : 'text-ink-soft'}`}>Approval history</button></div></div>
-      {view === 'history' ? (
-        <section className="rounded-2xl border border-[var(--rm-border)] bg-paper-raised p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-ink">Monthly rent history</h3><p className="text-xs text-ink-soft">Approved, waiting and rejected entries grouped month by month.</p></div><input aria-label="Filter history by month" type="month" value={historyMonth} onChange={e => setHistoryMonth(e.target.value)} className="border border-[var(--rm-border)] rounded-lg px-3 py-2 text-sm" /></div>{historyLoading ? <p className="text-sm text-ink-soft py-4">Loading history…</p> : historyRows.filter(p => p.month === historyMonth).length === 0 ? <p className="text-sm text-ink-soft py-5 text-center">No rent entries for {historyMonth}.</p> : <div className="space-y-2">{historyRows.filter(p => p.month === historyMonth).map(p => <div key={p.id} className="rounded-xl border border-[var(--rm-border)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"><div><p className="font-medium text-ink">{p._house?.internalDoorNumber || p.houseId} · {p._house?.tenantName || 'Tenant'} · ₹{Number(p.amount || 0).toLocaleString('en-IN')}</p><p className="text-xs text-ink-soft">{p.month} · {p.dateSent || 'No payment date'} · Ref {p.applicationNumber || p.id}</p>{p.rejectionReason && <p className="text-xs text-red-600">Reason: {p.rejectionReason}</p>}</div><span className={`text-xs font-semibold rounded-full px-3 py-1 self-start ${p.status === 'approved' ? 'bg-green-100 text-green-700' : p.status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>{p.status === 'approved' ? 'Approved' : p.status === 'rejected' ? 'Rejected' : 'Waiting'}</span></div>)}</div>}</section>
-      ) : (
-        <><h3 className="text-sm text-ink-soft">Pending approvals</h3>{pending.length === 0 ? <p className="text-sm text-ink-soft py-8 text-center rounded-2xl border border-[var(--rm-border)] bg-paper-raised">No rent submissions waiting for approval.</p> : <AnimatePresence>
-        {pending.map((p) => {
-          const house = houseMap[p.houseId]
-          const lateFee = (appConfig && house && p.dateSent) 
-            ? calculateLateFee(house.rentAmount, `${p.month}-05`, p.dateSent, appConfig) 
-            : 0
-
-          return (
-            <SwipeableApprovalCard
-              key={p.id}
-              className="mb-3"
-              hint="← Reject | Approve →"
-              onApprove={() => handleApprove(p)}
-              onReject={() => setRejectingId(p.id)}
-            >
-              <div className="p-4 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-                <div>
-                  <p className="text-sm font-medium text-ink">
-                    {house?.tenantName || 'Tenant'} · House {house?.internalDoorNumber || p.houseId} · {p.month} · ₹{Number(p.amount || 0).toLocaleString('en-IN')}
-                    {p.entrySource === 'dad_lite' ? <span className="ml-2 text-xs font-semibold text-brand bg-brand/10 px-2 py-0.5 rounded-full">Dad Lite</span> : p.uploadedByOwner ? <span className="ml-2 text-xs text-blue-600">(Uploaded by Owner)</span> : null}
-                  </p>
-                  <p className="text-xs text-ink-soft">
-                    Mode: {p.mode}{p.mode === 'cash' && ` · Received by ${p.cashReceivedBy}`}{p.mode === 'neighbor' && ` · Via neighbor house ${houseMap[p.neighborHouseId]?.internalDoorNumber || p.neighborHouseId}`}
-                  </p>
-                  <p className="text-xs text-ink-soft">Sent: {p.dateSent} · App# {p.applicationNumber}</p>
-                  {p.recordedBy && <p className="text-xs text-ink-soft">Entered by {p.recordedBy.name}</p>}
-                  {lateFee > 0 && <p className="text-xs text-stamp-red font-medium mt-1">Late fee: ₹{lateFee}</p>}
-                  {p.proofUrl && (
-                    <a href={proofUrls[p.id] || p.proofUrl || '#'} target="_blank" rel="noreferrer" onClick={e => { if (!p.proofUrl && !proofUrls[p.id]) { e.preventDefault(); openProof(p) } }} className="text-xs text-brand hover:underline mt-1 inline-block">
-                      View proof screenshot
-                    </a>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <button onClick={() => { triggerHaptic('success'); handleApprove(p) }} className="text-xs bg-green-600 text-white px-3 py-1.5 min-h-11 rounded-lg font-medium">
-                    Approve
-                  </button>
-                  <button onClick={() => { triggerHaptic('error'); setRejectingId(p.id) }} className="text-xs bg-red-100 text-red-700 px-3 py-1.5 min-h-11 rounded-lg font-medium">
-                    Reject
-                  </button>
-                </div>
-              </div>
-            </SwipeableApprovalCard>
-          )
-        })}
-      </AnimatePresence>}</>
-      )}
+      <header>
+        {payment && <button className="ov-link" onClick={() => { setReviewing(null); setProofError('') }}>← Rent approvals</button>}
+        <h1 className="rm-workspace-heading">{payment ? 'Review rent payment' : 'Rent approvals'}</h1>
+        <p className="rm-workspace-subtitle">{payment ? title(payment) + ' · ' + monthLabel : 'Owner only · ' + monthLabel}</p>
+      </header>
+      {payment ? <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)]">
+        <div className="space-y-4">
+          <section className="rm-workspace-card space-y-3">
+            <div className="flex items-center justify-between gap-2"><h2 className="font-semibold">Submitted payment evidence</h2>
+              {proof ? <a href={proof} target="_blank" rel="noreferrer" className="ov-link">View proof ↗</a>
+                : (payment.proofPublicId || payment.proofResourceType) && <button className="ov-link" onClick={() => openProof(payment)}>Load proof</button>}
+            </div>
+            {proofError && <p role="alert">{proofError}</p>}
+            <div className="bg-paper border border-[var(--rm-border)] rounded-xl p-4 text-center">
+              <strong className="text-2xl">{money(payment.amount)}</strong>
+              <p className="text-sm text-ink-soft">{payment.mode || 'Method unavailable'} · {payment.dateSent || 'Date unavailable'}</p>
+              <p className="text-sm text-ink-soft">Reference {payment.applicationNumber || payment.id}</p>
+            </div>
+            {payment.cashReceivedBy && <p className="text-sm">Received by {payment.cashReceivedBy}</p>}
+            {payment.recordedBy?.name && <p className="text-sm">Recorded by {payment.recordedBy.name}</p>}
+            {payment.mode === 'neighbor' && <p className="text-sm">Via house {houseMap[payment.neighborHouseId]?.internalDoorNumber || payment.neighborHouseId}</p>}
+            {payment.rejectionReason && <p className="text-sm">{payment.rejectionReason}</p>}
+            <p className="text-xs text-ink-soft">{payment.entrySource === 'dad_lite' ? 'Dad Lite' : payment.uploadedByOwner ? 'Owner-recorded entry' : 'Tenant submission'}</p>
+          </section>
+          <p className="rm-status-warning rounded-lg p-3 text-sm">Compare the proof with the actual receipt before approving.</p>
+        </div>
+        <div className="space-y-4">
+          <section className="rm-workspace-card space-y-2">
+            <h2 className="font-semibold">{house?.internalDoorNumber || 'House'} · Rent context</h2>
+            {unitRent ? <dl className="space-y-2 text-sm">
+              {[['Monthly rent', unitRent.expected], ['Received this month', unitRent.collected], ['Outstanding', unitRent.outstanding]].map(([label, value]) => <div key={label} className="flex justify-between gap-2 border-b border-[var(--rm-border)] pb-2"><dt className="text-ink-soft">{label}</dt><dd className="font-semibold">{money(value)}</dd></div>)}
+            </dl> : <p className="text-sm text-ink-soft">Rent totals are unavailable.</p>}
+          </section>
+          <section className="rm-workspace-card space-y-2">
+            <h2 className="font-semibold">Review decision</h2>
+            <button className="ov-primary w-full" onClick={() => setConfirming(payment)}>Approve {money(payment.amount)} →</button>
+            <button className="ov-outline w-full" onClick={() => setRejectingId(payment.id)}>Reject with reason</button>
+          </section>
+        </div>
+      </div> : <>
+        <div className="ov-metrics">
+          <section className="rm-workspace-card"><p className="text-ink-soft">Pending approval</p><strong>{money(pendingAmount)}</strong><small>{monthQueue.length} submissions</small></section>
+          <section className="rm-workspace-card"><p className="text-ink-soft">Rent received</p><strong>{rent ? money(rent.received) : '—'}</strong><small>Approved receipts only</small></section>
+          <section className="rm-workspace-card"><p className="text-ink-soft">Outstanding rent</p><strong>{rent ? money(rent.outstanding) : '—'}</strong><small>Includes pending rent</small></section>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="search" aria-label="Search payments" placeholder="Unit, tenant, month or reference" value={search} onChange={event => setSearch(event.target.value)} className="w-full sm:w-64" />
+          <input type="month" aria-label="Rent approval month" value={historyMonth} onChange={event => { if (event.target.value) setHistoryMonth(event.target.value) }} />
+          {[['pending', 'Pending ' + monthQueue.length], ['approved', 'Approved'], ['rejected', 'Rejected'], ['history', 'All history']].map(([id, label]) =>
+            <button type="button" className="rm-filter" key={id} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
+          )}
+        </div>
+        <div className="rm-record-list">
+          <div className="rm-record-row rm-record-heading"><span>House / tenant</span><span>Period</span><span>Method</span><span>Status</span><span>Amount</span></div>
+          {records.map(entry => {
+            const status = entry.status === 'waiting_approval' ? 'Pending Approval' : entry.status === 'approved' ? 'Approved' : entry.status === 'rejected' ? 'Rejected' : entry.status
+            const description = <><span><strong>{title(entry)}</strong><small className="rm-record-mobile">{entry.month} · {entry.mode}</small><small className="rm-record-mobile" data-status={status}>{status}</small>{entry.rejectionReason && <small className="block text-ink-soft">{entry.rejectionReason}</small>}</span><span>{entry.month}</span><span>{entry.mode || '—'}</span><span data-status={status}>{status}</span><span><strong>{money(entry.amount)}</strong>{view === 'pending' && <small className="block ov-link">Review →</small>}</span></>
+            return view === 'pending' ? <button key={entry.id} type="button" className="rm-record-row" onClick={() => setReviewing(entry.id)}>{description}</button> : <div key={entry.id} className="rm-record-row">{description}</div>
+          })}
+          {!records.length && <p className="p-4 text-sm text-ink-soft">{historyLoading ? 'Loading history…' : 'No payments match these filters.'}</p>}
+        </div>
+        <p className="text-sm text-ink-soft">Pending submissions are excluded from rent received until approval.</p>
+      </>}
+      <ConfirmDialog open={!!confirming} onClose={() => setConfirming(null)}
+        title="Confirm payment approval" message={confirming ? 'Confirm that you received ' + money(confirming.amount) + ' for ' + title(confirming) + '.' : ''}
+        confirmText="Approve payment" onConfirm={async () => {
+          if (!confirming || acting) return
+          setActing(true)
+          try { await handleApprove(confirming); setConfirming(null) } finally { setActing(false) }
+        }} />
 
       {rejectingId && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">

@@ -2,16 +2,16 @@ import React, { Component, useEffect, useState, Suspense } from 'react'
 import { useNavigate, useLocation, Routes, Route } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Home, DoorOpen, Users, CheckCircle2, PenSquare, Zap, ZapOff,
-  Bell, MessageSquareWarning, Phone, FileText, MessagesSquare, MoreHorizontal, Settings,
-  LogOut, IndianRupee, BarChart3, Droplets, CalendarDays,
-  Wrench, Megaphone, ReceiptIndianRupee
+  BadgeCheck, BarChart3, Bell, Building2, CalendarDays, CircleUserRound, Droplets, FileText,
+  History, Home, IndianRupee, LayoutDashboard, Menu, Megaphone, MessageSquareWarning,
+  MessagesSquare, Phone, Settings, Users, Wallet, Wrench, Zap, ZapOff
 } from 'lucide-react'
 
 const OwnerHome = React.lazy(() => import('./OwnerHome'))
 const HouseManager = React.lazy(() => import('./HouseManager'))
 const TenantsSection = React.lazy(() => import('./TenantsSection'))
 const RentApprovalQueue = React.lazy(() => import('./RentApprovalQueue'))
+const OwnerUtilityOverview = React.lazy(() => import('./OwnerUtilityOverview'))
 const EBBillCreator = React.lazy(() => import('./EBBillCreator'))
 const EBApprovalQueue = React.lazy(() => import('./EBApprovalQueue'))
 const WaterBillCreator = React.lazy(() => import('./WaterBillCreator'))
@@ -31,51 +31,63 @@ const MoreMenu = React.lazy(() => import('./MoreMenu'))
 import LoadingScreen from '../shared/LoadingScreen'
 import DadLiteDashboard from './DadLiteDashboard'
 import SearchBar from '../shared/SearchBar'
-import IconButton from '../shared/ui/IconButton'
-import ThemeToggle from '../shared/ui/ThemeToggle'
+import WorkspaceAccount from '../shared/WorkspaceAccount'
+import '../shared/workspace.css'
 import UserSettingsModal from '../shared/UserSettingsModal'
 import NotificationBell from '../shared/ui/NotificationBell'
 import InstallAppPrompt from '../shared/ui/InstallAppPrompt'
 import PropertySwitcher from './PropertySwitcher'
-import { logout } from '../../services/authService'
+
 import { useAuth } from '../../context/AuthContext'
 
 const TABS = [
-  { id: 'home', route: 'home', label: 'Dashboard', mobileLabel: 'Home', icon: Home, group: 'Daily' },
-  { id: 'houses', route: 'houses', label: 'Houses', mobileLabel: 'Houses', icon: DoorOpen, group: 'Daily' },
+  { id: 'home', route: 'home', label: 'Dashboard', mobileLabel: 'Dashboard', icon: LayoutDashboard, group: 'Daily' },
+  { id: 'houses', route: 'houses', label: 'Houses', mobileLabel: 'Houses', icon: Home, group: 'Daily' },
   { id: 'tenants', route: 'tenants', label: 'Tenants', mobileLabel: 'Tenants', icon: Users, group: 'Daily' },
-  { id: 'approvals', route: 'approvals', label: 'Rent approvals', mobileLabel: 'Approvals', icon: CheckCircle2, group: 'Money' },
-  { id: 'manualEntry', route: 'manual-entry', label: 'Manual payment', icon: PenSquare, group: 'Money' },
-  { id: 'eb', route: 'eb-bill', label: 'EB bills', icon: Zap, group: 'Money' },
+  { id: 'approvals', route: 'approvals', label: 'Rent Approvals', mobileLabel: 'Approvals', icon: BadgeCheck, group: 'Money' },
+  { id: 'manualEntry', route: 'manual-entry', label: 'Manual Payments', icon: Wallet, group: 'Money' },
+  { id: 'eb', route: 'eb-bill', label: 'EB Bills', icon: Zap, group: 'Money' },
   { id: 'ebApprovals', route: 'eb-approvals', label: 'EB approvals', icon: ZapOff, group: 'Money' },
-  { id: 'water', route: 'water-bill', label: 'Water bills', icon: Droplets, group: 'Money' },
+  { id: 'water', route: 'water-bill', label: 'Water Bills', icon: Droplets, group: 'Money' },
   { id: 'waterApprovals', route: 'water-approvals', label: 'Water approvals', icon: Droplets, group: 'Money' },
   { id: 'expenses', route: 'expenses', label: 'Expenses', icon: IndianRupee, group: 'Money' },
   { id: 'calendar', route: 'calendar', label: 'Payment calendar', icon: CalendarDays, group: 'Operations' },
   { id: 'complaints', route: 'complaints', label: 'Complaints', icon: MessageSquareWarning, group: 'Operations' },
-  { id: 'notices', route: 'notices', label: 'Notices', icon: Megaphone, group: 'Operations' },
+  { id: 'notices', route: 'notices', label: 'Announcements', icon: Megaphone, group: 'Operations' },
   { id: 'reminders', route: 'reminders', label: 'Reminders', icon: Bell, group: 'Operations' },
   { id: 'documents', route: 'documents', label: 'Documents', icon: FileText, group: 'Operations' },
   { id: 'contacts', route: 'contacts', label: 'Service contacts', icon: Phone, group: 'Operations' },
   { id: 'community', route: 'community', label: 'Community', icon: MessagesSquare, group: 'Community' },
-  { id: 'reports', route: 'reports', label: 'Reports', icon: ReceiptIndianRupee, group: 'Insights' },
+  { id: 'reports', route: 'reports', label: 'Reports', icon: BarChart3, group: 'Insights' },
   { id: 'analytics', route: 'analytics', label: 'Analytics', icon: BarChart3, group: 'Insights' },
-  { id: 'more', route: 'more', label: 'More tools', mobileLabel: 'More', icon: MoreHorizontal, group: 'Admin' },
+  { id: 'addBill', route: 'bills', label: 'Add bill', icon: Droplets },
+  { id: 'more', route: 'more', label: 'More tools', mobileLabel: 'More', icon: Menu, group: 'Admin' },
 ]
 
-const GROUPS = ['Daily', 'Money', 'Operations', 'Community', 'Insights', 'Admin']
-const MOBILE_PRIMARY = ['home', 'houses', 'approvals', 'tenants', 'more']
+const MOBILE_PRIMARY = ['home', 'houses', 'approvals', 'more']
+const SIDEBAR = [
+  ['home', 'houses', 'tenants'],
+  ['approvals', 'manualEntry', 'water', 'eb', 'paymentHistory'],
+  ['notices', 'maintenance', 'documents'],
+  ['reports', 'settings', 'more'],
+]
+const EXTRA_DESTINATIONS = {
+  paymentHistory: { label: 'Payment History', icon: History },
+  maintenance: { label: 'Maintenance', icon: Wrench },
+  settings: { label: 'Settings', icon: Settings },
+}
 
 export default function OwnerDashboard() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const pathSegment = location.pathname.split('/owner/')[1] || 'home'
+  const pathSegment = location.pathname.split('/')[2] || 'home'
   const activeTabObj = TABS.find(t => t.route === pathSegment) || TABS[0]
   const tab = activeTabObj.id
   const [searchHouseId, setSearchHouseId] = useState(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [propertyVersion, setPropertyVersion] = useState(0)
+  const [propertyName, setPropertyName] = useState('')
 
   useEffect(() => {
     const refresh = () => setPropertyVersion(v => v + 1)
@@ -106,9 +118,14 @@ export default function OwnerDashboard() {
     return () => clearTimeout(timer)
   }, [])
 
-  function go(t) {
-    const target = TABS.find(x => x.id === t)?.route || 'home'
-    navigate(`/owner/${target}`, t === 'tenants' ? { state: { resetTenantsAt: Date.now() } } : undefined)
+  function go(tab, options = {}) {
+    if (tab === 'settings') return setSettingsOpen(true)
+    if (tab === 'paymentHistory') return navigate('/owner/approvals', { state: { view: 'approved' } })
+    if (['maintenance', 'activity'].includes(tab)) return navigate('/owner/more?tool=' + tab)
+    if (tab === 'addBill') return navigate('/owner/bills')
+    const target = TABS.find(item => item.id === tab)?.route || 'home'
+    const state = tab === 'tenants' ? { ...options, resetTenantsAt: Date.now() } : options
+    navigate('/owner/' + target, { state })
   }
 
   function handleSearchSelect(houseId) {
@@ -119,91 +136,60 @@ export default function OwnerDashboard() {
   if (user?.appMode === 'dad-lite') return <DadLiteDashboard />
 
   return (
-    <div className="rm-owner-shell min-h-screen bg-paper text-ink">
+    <div className="rm-workspace min-h-screen">
       <a href="#main-content" className="skip-link">Skip to main content</a>
 
-      <header className="rm-owner-topbar sticky top-0 z-50 bg-cover text-white border-b border-white/10 shadow-lg">
-        <div className="h-[72px] px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="hidden sm:flex items-center gap-3 min-w-0">
-            <div className="rm-owner-avatar w-10 h-10 rounded-xl bg-white/10 border border-white/15 items-center justify-center font-bold overflow-hidden shrink-0 flex">
-              {user?.profilePhotoUrl ? <img src={user.profilePhotoUrl} alt="" className="w-full h-full object-cover" /> : user?.name?.[0]}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="font-display text-lg font-extrabold truncate">Rental Manager</h1>
-                <span className="hidden lg:inline-flex"><PropertySwitcher /></span>
-              </div>
-              <p className="text-xs text-white/65 truncate">{user?.name}{user?.role === 'admin' ? ' · Super Admin' : ' · Owner'}</p>
-            </div>
+      <header className="rm-workspace-toolbar">
+        <div className="rm-workspace-context">
+          <Building2 className="rm-workspace-mobile" size={20} aria-hidden="true" />
+          <div className="min-w-0">
+            <PropertySwitcher onPropertyName={setPropertyName} />
+            <small className="rm-workspace-mobile truncate">{user?.name} · Owner workspace</small>
           </div>
-          <div className="sm:hidden flex items-center min-w-0 flex-1 gap-1.5">
-            <div className="w-8 h-8 rounded-lg bg-white/10 border border-white/15 grid place-items-center font-bold shrink-0 overflow-hidden">{user?.profilePhotoUrl ? <img src={user.profilePhotoUrl} alt="" className="w-full h-full object-cover" /> : user?.name?.[0]}</div>
-            <div className="min-w-0 flex-1"><PropertySwitcher /></div>
-          </div>
-
-          <div className="hidden md:flex items-center gap-2 shrink-0">
-            <SearchBar onSelectHouse={handleSearchSelect} />
-            <NotificationBell userId={user?.uid} darkHeader />
-            <button type="button" onClick={() => setSettingsOpen(true)} className="w-10 h-10 rounded-xl hover:bg-white/10 grid place-items-center" aria-label="Open Settings"><Settings size={19}/></button>
-            <ThemeToggle />
-            <IconButton icon={LogOut} label="Log out" onClick={logout} />
-          </div>
-          <div className="md:hidden flex items-center gap-1 shrink-0">
-            <NotificationBell userId={user?.uid} darkHeader />
-            <button type="button" onClick={() => setSettingsOpen(true)} className="w-10 h-10 rounded-xl hover:bg-white/10 grid place-items-center" aria-label="Open Settings"><Settings size={18}/></button>
-            <button type="button" onClick={logout} className="w-10 h-10 rounded-xl hover:bg-white/10 grid place-items-center" aria-label="Log out"><LogOut size={18}/></button>
-          </div>
+        </div>
+        <div className="rm-workspace-toolbar-actions">
+          <div className="hidden md:block"><SearchBar onSelectHouse={handleSearchSelect} /></div>
+          <NotificationBell userId={user?.uid} />
+          <WorkspaceAccount user={user} onSettings={() => setSettingsOpen(true)} />
         </div>
       </header>
 
-      <div className="rm-owner-body flex min-h-[calc(100vh-72px)]">
-        <aside className="rm-owner-sidebar hidden lg:flex w-[216px] shrink-0 border-r border-[var(--rm-border)] bg-paper-raised sticky top-[72px] h-[calc(100vh-72px)] overflow-y-auto">
-          <div className="w-full p-4">
-            <div className="px-3 pb-4 mb-2 border-b border-[var(--rm-border)]">
-              <div className="mb-5 flex items-center gap-2 text-lg font-semibold"><Home size={22}/>Rental Manager</div><div className="text-xs text-ink-soft">OWNER WORKSPACE</div>
-              <div className="mt-1 text-sm font-semibold">{user?.name}</div>
-            </div>
-            {GROUPS.map(group => {
-              const items = TABS.filter(t => t.group === group)
-              return (
-                <div key={group} className="mb-5">
-                  <div className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-[.16em] text-ink-soft">{group}</div>
-                  <div className="space-y-0.5">
-                    {items.map(t => {
-                      const active = tab === t.id
-                      return (
-                        <button key={t.id} onClick={() => go(t.id)} aria-current={active ? 'page' : undefined}
-                          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-[13px] transition ${active ? 'rm-nav-active bg-brand/10 text-brand font-bold' : 'text-ink-soft hover:bg-paper hover:text-ink'}`}>
-                          <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${active ? 'rm-nav-icon bg-brand text-white' : 'bg-paper text-ink-soft'}`}><t.icon size={16} /></span>
-                          <span className="truncate">{t.label}</span>
-                          
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )
+      <aside className="rm-workspace-sidebar">
+        <div className="rm-workspace-brand"><Building2 size={24} />Rental Manager</div>
+        <div className="rm-workspace-identity"><small>OWNER WORKSPACE</small><strong>{propertyName || 'Select apartment'}</strong></div>
+        <nav className="rm-workspace-destinations" aria-label="Owner workspace">
+          {SIDEBAR.map(group => <div key={group[0]}>
+            {group.map(id => {
+              const item = TABS.find(entry => entry.id === id) || EXTRA_DESTINATIONS[id]
+              const active = id === 'paymentHistory' ? tab === 'approvals' && location.state?.view === 'approved'
+                : id === 'maintenance' ? location.search === '?tool=maintenance'
+                : tab === id && !(id === 'approvals' && location.state?.view === 'approved')
+              return <button key={id} type="button" onClick={() => go(id)} aria-current={active ? 'page' : undefined}>
+                <item.icon size={17} aria-hidden="true" />{item.label}
+              </button>
             })}
-          </div>
-        </aside>
+          </div>)}
+        </nav>
+        <button type="button" className="rm-workspace-profile" onClick={() => setSettingsOpen(true)}>
+          <CircleUserRound size={20} aria-hidden="true" /><span><strong>{user?.name}</strong><small>Property owner</small></span>
+        </button>
+      </aside>
 
-
-        <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8">
-          <div className="max-w-[1400px] mx-auto">
-            <div className="md:hidden mb-4"><SearchBar onSelectHouse={handleSearchSelect} /></div>
+      <main id="main-content" tabIndex={-1} className="rm-workspace-main">
+        <div className="max-w-[1400px] mx-auto">
             <AnimatePresence mode="wait">
-              <motion.div key={`${location.pathname}:${propertyVersion}`} role="tabpanel" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: .16 }}>
+              <motion.div key={`${location.key}:${propertyVersion}`} role="tabpanel" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: .16 }}>
                 <Suspense fallback={<LoadingScreen />}>
                   <RouteErrorBoundary>
                     <Routes>
                     <Route path="home" element={<OwnerHome onNavigate={go} />} />
-                    <Route path="houses" element={<HouseManager />} />
+                    <Route path="houses" element={<HouseManager openHouseId={location.state?.houseId} assigning={location.state?.assign} />} />
                     <Route path="tenants" element={<TenantsSection openHouseId={searchHouseId} onOpenHouseHandled={() => setSearchHouseId(null)} />} />
                     <Route path="calendar" element={<PaymentCalendar />} />
                     <Route path="approvals" element={<RentApprovalQueue />} />
-                    <Route path="eb-bill" element={<EBBillCreator />} />
+                    <Route path="eb-bill" element={<OwnerUtilityOverview utility="eb" />} /><Route path="eb-bill/create" element={<EBBillCreator />} />
                     <Route path="eb-approvals" element={<EBApprovalQueue />} />
-                    <Route path="water-bill" element={<WaterBillCreator />} />
+                    <Route path="water-bill" element={<OwnerUtilityOverview utility="water" />} /><Route path="water-bill/create" element={<WaterBillCreator />} />
                     <Route path="water-approvals" element={<WaterApprovalQueue />} />
                     <Route path="notices" element={<NoticeManager />} />
                     <Route path="complaints" element={<ComplaintInbox />} />
@@ -215,7 +201,8 @@ export default function OwnerDashboard() {
                     <Route path="reports" element={<MonthlyReport />} />
                     <Route path="analytics" element={<AnalyticsDashboard />} />
                     <Route path="community" element={<CommunityBoard user={user} canModerate />} />
-                    <Route path="more" element={<MoreMenu />} />
+                    <Route path="bills" element={<div className="space-y-4"><h1 className="rm-workspace-heading">Add bill</h1><div className="flex flex-wrap gap-3"><button className="rm-secondary-button" onClick={() => go('water')}>Water bill</button><button className="rm-secondary-button" onClick={() => go('eb')}>Electricity bill</button></div></div>} />
+                    <Route path="more" element={<><details className="mb-4 bg-paper-raised rounded-xl border border-[var(--rm-border)] p-3"><summary className="font-semibold">Workspace shortcuts</summary><div className="my-3 md:hidden"><SearchBar onSelectHouse={handleSearchSelect} /></div><div className="grid grid-cols-2 gap-1 mt-2">{TABS.filter(item => !MOBILE_PRIMARY.includes(item.id)).map(item => <button key={item.id} className="min-h-11 text-left px-2 text-sm" onClick={() => go(item.id)}>{item.label}</button>)}</div></details><MoreMenu /></>} />
                     <Route path="*" element={<OwnerHome onNavigate={go} />} />
                     </Routes>
                   </RouteErrorBoundary>
@@ -223,13 +210,14 @@ export default function OwnerDashboard() {
               </motion.div>
             </AnimatePresence>
           </div>
-        </main>
-      </div>
+      </main>
 
-      <nav className="rm-mobile-nav lg:hidden fixed bottom-0 inset-x-0 bg-paper-raised/95 backdrop-blur-xl border-t border-[var(--rm-border)] flex items-stretch z-40 shadow-[0_-8px_24px_rgba(23,32,51,.08)]" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="Primary">
-        {TABS.filter(t => MOBILE_PRIMARY.includes(t.id)).map(t => {
-          const active = tab === t.id
-          return <button key={t.id} onClick={() => go(t.id)} title={t.mobileLabel || t.label} aria-label={t.mobileLabel || t.label} className={`flex-1 min-w-0 flex items-center justify-center py-2 px-1 ${active ? 'text-brand' : 'text-ink-soft'}`} aria-current={active ? 'page' : undefined}><span className={`w-11 h-10 rounded-xl flex items-center justify-center ${active ? 'bg-brand/10' : ''}`}><t.icon size={21} /></span></button>
+      <nav className="rm-workspace-nav" aria-label="Primary">
+        {MOBILE_PRIMARY.map(id => {
+          const item = TABS.find(entry => entry.id === id)
+          return <button type="button" key={id} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}>
+            <item.icon size={20} aria-hidden="true" />{item.mobileLabel || item.label}
+          </button>
         })}
       </nav>
 

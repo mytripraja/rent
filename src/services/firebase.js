@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app'
-import { getAuth } from 'firebase/auth'
+import { connectAuthEmulator, getAuth } from 'firebase/auth'
 import { getToken, initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check'
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore'
+import { connectFirestoreEmulator, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore'
 
 // Paste your Firebase project config here (from Firebase console > Project settings).
 // On Vercel, prefix each value with VITE_ and read via import.meta.env, e.g.
@@ -13,7 +13,10 @@ import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager
 // see /api for the Vercel serverless functions that replace them, which is
 // what lets this whole app stay on Firebase's free Spark plan (no Blaze,
 // no credit card).
-const firebaseConfig = {
+const useLocalEmulators = import.meta.env.DEV && import.meta.env.VITE_FIREBASE_EMULATORS === 'true'
+const firebaseConfig = useLocalEmulators
+  ? { apiKey: 'demo-rental-manager', projectId: 'demo-rental-manager' }
+  : {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
@@ -26,7 +29,7 @@ export const app = initializeApp(firebaseConfig)
 // Optional production App Check. Configure VITE_RECAPTCHA_ENTERPRISE_SITE_KEY
 // after registering rent.deepusiva.com in Firebase App Check. The feature stays
 // disabled until the site key is supplied, so local development is unaffected.
-export const appCheck = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY
+export const appCheck = !useLocalEmulators && import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY
   ? initializeAppCheck(app, {
       provider: new ReCaptchaEnterpriseProvider(import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY),
       isTokenAutoRefreshEnabled: true,
@@ -40,6 +43,11 @@ export const auth = getAuth(app)
 export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
 })
+
+if (useLocalEmulators) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
+  connectFirestoreEmulator(db, '127.0.0.1', 8080)
+}
 
 // Used by any client call into /api/* — attaches the current user's Firebase
 // ID token so the serverless function can verify who's calling.

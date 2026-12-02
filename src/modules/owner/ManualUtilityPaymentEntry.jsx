@@ -6,21 +6,21 @@ import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../shared/ui/Toast'
 
 /** Owner-side recording for payments received outside the tenant app (GPay/cash/WhatsApp proof). */
-export default function ManualUtilityPaymentEntry({ utility = 'water', onSaved }) {
+export default function ManualUtilityPaymentEntry({ utility = 'water', onSaved, initialEntry }) {
   const isWater = utility === 'water'
   const { user } = useAuth()
   const { showToast } = useToast()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(Boolean(initialEntry))
   const [houses, setHouses] = useState([])
   const [cycles, setCycles] = useState([])
   const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState({ houseId: '', billId: '', amount: '', dateSent: new Date().toISOString().slice(0,10), mode: 'upi', paidBy: '', note: '' })
+  const [form, setForm] = useState({ houseId: initialEntry?.houseId || '', billId: initialEntry?.billId || '', amount: initialEntry ? String(initialEntry.amount) : '', dateSent: new Date().toISOString().slice(0,10), mode: 'upi', paidBy: '', note: '' })
 
   useEffect(() => {
     if (!open) return
     Promise.all([listHouses(), isWater ? listWaterBillCycles() : listEbBillCycles()]).then(([h, c]) => {
       setHouses(h.filter(x => x.status === 'occupied'))
-      setCycles(c)
+      setCycles(c.filter(bill => bill.paymentEnabled !== false && bill.billingMode !== 'individual-house'))
     }).catch(e => showToast({ message: e.message || 'Could not load bill records', type: 'error' }))
   }, [open, isWater, showToast])
 

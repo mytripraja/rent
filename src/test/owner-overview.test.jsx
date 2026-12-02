@@ -23,5 +23,5 @@ it('renders the signed-in owner design with ledger data and opens the real payme
     expect(within(labelNode.closest('section')).getByText(value)).toBeVisible()
   }
   fireEvent.click(screen.getByRole('button',{name:'Add payment'}))
-  expect(navigate).toHaveBeenCalledWith('manualEntry')
+  expect(navigate).toHaveBeenCalledWith('manualEntry', { month: currentMonthStr() })
 })

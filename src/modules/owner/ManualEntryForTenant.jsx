@@ -1,17 +1,22 @@
-import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { listHouses } from '../../services/houseService'
-import { submitRentPayment, approvePayment, listPendingApprovals, listRentHistory } from '../../services/rentService'
+import { currentMonthStr, submitRentPayment, approvePayment, listPendingApprovals, listRentHistory } from '../../services/rentService'
 import { getCashReceivers } from '../../services/configService'
 import { useAuth } from '../../context/AuthContext'
+import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
 import { useToast } from '../shared/ui/Toast'
 
 export default function ManualEntryForTenant() {
   const { user } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
+  const [reviewing, setReviewing] = useState(false)
+  const [ledger, setLedger] = useState(null)
+  const inFlight = useRef(false)
   const { showToast } = useToast()
   const [houses, setHouses] = useState([])
-  const currentMonth = new Date().toISOString().slice(0, 7)
+  const currentMonth = location.state?.month || currentMonthStr()
   const [form, setForm] = useState({
     houseId: '', month: currentMonth, amount: '', dateSent: '', mode: 'cash', cashReceivedBy: '', paidBy: '', notes: '',
   })
@@ -23,7 +28,11 @@ export default function ManualEntryForTenant() {
   const [historyLoading, setHistoryLoading] = useState(false)
 
   useEffect(() => {
-    listHouses().then((all) => setHouses(all.filter((h) => h.status === 'occupied'))).catch((err) => {
+    let current = true
+    listHouses().then(all => {
+      if (current) setHouses(all.filter(house => house.status === 'occupied'))
+      loadOwnerRentLedger(all).then(rows => { if (current) setLedger(rows) }).catch(() => {})
+    }).catch((err) => {
       console.error(err)
       showToast({ message: "Failed to load houses", type: "error" })
     })
@@ -37,6 +46,7 @@ export default function ManualEntryForTenant() {
       console.error(err)
       showToast({ message: "Failed to load cash receivers", type: "error" })
     })
+    return () => { current = false }
   }, [showToast])
 
   const selectedHouse = houses.find((h) => h.id === form.houseId)
@@ -58,6 +68,8 @@ export default function ManualEntryForTenant() {
 
   async function submit(e) {
     e.preventDefault()
+    if (!reviewing || !selectedHouse || inFlight.current) return
+    inFlight.current = true
     setSaving(true)
     try {
       const applicationNumber = await submitRentPayment({
@@ -70,21 +82,24 @@ export default function ManualEntryForTenant() {
         cashReceivedBy: form.mode === 'cash' ? form.cashReceivedBy : null,
         paidBy: form.paidBy.trim(),
         notes: form.notes.trim(),
-        proofFile,
+        proofFile: form.mode === 'cash' ? null : proofFile,
         uploadedByOwner: true,
         recordedBy: { uid: user.uid, name: user.name },
       })
-      setDone({ applicationNumber, submittedAt: Date.now() })
+      setDone({ applicationNumber, submittedAt: Date.now() }); setReviewing(false)
       showToast({ message: "Entry submitted successfully", type: "success" })
     } catch (err) {
       console.error(err)
       showToast({ message: err.message || "Failed to submit entry", type: "error" })
     } finally {
-      setSaving(false)
+      inFlight.current = false; setSaving(false)
     }
   }
 
   async function approveNow(applicationNumber) {
+    if (inFlight.current) return
+    inFlight.current = true
+    setSaving(true)
     try {
       // Owner just entered this themself on the tenant's behalf, so approving
       // immediately (rather than going through the approval queue) is expected.
@@ -108,7 +123,7 @@ export default function ManualEntryForTenant() {
     } catch (err) {
       console.error(err)
       showToast({ message: "Failed to approve payment", type: "error" })
-    }
+    } finally { inFlight.current = false; setSaving(false) }
   }
 
   if (done) {
@@ -118,85 +133,81 @@ export default function ManualEntryForTenant() {
         <p className="text-xl font-bold tracking-wide text-brand">{done.applicationNumber}</p>
         <p className="text-xs text-ink-soft">Submitted on {new Date(done.submittedAt).toLocaleString('en-IN')} · Save this number to track the entry.</p>
         <p className="text-xs text-ink-soft">It'll show on the tenant's page as "Uploaded by Owner" once approved.</p>
-        <button onClick={() => approveNow(done.applicationNumber)} className="w-full bg-green-600 text-white py-2 rounded-lg text-sm font-medium">
+        <button disabled={saving} onClick={() => approveNow(done.applicationNumber)} className="w-full bg-green-600 text-white py-2 rounded-lg text-sm font-medium">
           Approve immediately
         </button>
-        <button onClick={() => setDone(null)} className="w-full bg-paper text-ink-soft py-2 rounded-lg text-sm font-medium">
+        <button disabled={saving} onClick={() => setDone(null)} className="w-full bg-paper text-ink-soft py-2 rounded-lg text-sm font-medium">
           Enter another
         </button>
       </div>
     )
   }
 
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold text-ink">Manual Entry for Tenant</h2>
-        <p className="text-sm text-ink-soft">For tenants who can't submit through the app themselves.</p>
+  const rent = ledger && form.month ? summarizeOwnerRent(ledger, form.month) : null
+  const unit = rent?.rows.find(row => row.id === form.houseId)
+  const money = amount => '₹' + Number(amount || 0).toLocaleString('en-IN')
+  const projected = unit ? Math.max(0, unit.outstanding - (Number(form.amount) || 0)) : null
+  const field = key => ({
+    value: form[key],
+    onChange: event => setForm(value => ({ ...value, [key]: event.target.value })),
+    className: 'w-full min-h-11',
+  })
+
+  return <div className="space-y-4">
+    <header>
+      <h1 className="rm-workspace-heading">{reviewing ? 'Confirm manual payment' : 'Manual rent entry'}</h1>
+      <p className="rm-workspace-subtitle">Owner only · No payment recorded yet</p>
+    </header>
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2.2fr)_minmax(220px,1fr)]">
+      {reviewing ? <section className="rm-workspace-card space-y-4">
+        <h2 className="font-semibold">{selectedHouse?.internalDoorNumber} · {selectedHouse?.tenantName}</h2>
+        <strong className="text-2xl">{money(form.amount)}</strong>
+        <p className="rm-workspace-subtitle">{form.mode.toUpperCase()} · {form.dateSent} · {form.month}</p>
+        {form.cashReceivedBy && form.mode === 'cash' && <p>Received by {form.cashReceivedBy}</p>}
+        {form.paidBy && <p>Paid by {form.paidBy}</p>}
+        {form.notes && <p className="text-sm [overflow-wrap:anywhere]">{form.notes}</p>}
+        {form.mode !== 'cash' && proofFile && <p className="text-sm [overflow-wrap:anywhere]">Attachment · {proofFile.name}</p>}
+        <form onSubmit={submit} className="space-y-2 border-t border-[var(--rm-border)] pt-4">
+          <h3 className="font-semibold">Confirm actual receipt</h3>
+          <p className="rm-workspace-subtitle">Check the house, month, and amount before recording.</p>
+          <button type="submit" disabled={saving || !selectedHouse} className="ov-primary w-full">{saving ? 'Recording…' : 'Confirm and record ' + money(form.amount)}</button>
+          <button type="button" disabled={saving} className="ov-outline w-full" onClick={() => setReviewing(false)}>Back to edit</button>
+        </form>
+      </section> : <form className="rm-workspace-card grid gap-3 sm:grid-cols-2" onSubmit={event => { event.preventDefault(); if (selectedHouse) setReviewing(true) }}>
+        <h2 className="font-semibold sm:col-span-2">Payment details</h2>
+        <label className="text-sm font-semibold">House
+          <select required {...field('houseId')}><option value="">Select house</option>{houses.map(house => <option key={house.id} value={house.id}>{house.internalDoorNumber} · {house.tenantName}</option>)}</select>
+        </label>
+        <label className="text-sm font-semibold">Rent month<input type="month" required {...field('month')} /></label>
+        <label className="text-sm font-semibold">Amount received (₹)<input type="number" required min="1" {...field('amount')} /></label>
+        <label className="text-sm font-semibold">Date received<input type="date" required {...field('dateSent')} /></label>
+        <label className="text-sm font-semibold">Method<select {...field('mode')}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option></select></label>
+        {form.mode === 'cash' && <label className="text-sm font-semibold">Received by<select {...field('cashReceivedBy')}>{cashReceivers.map(receiver => <option key={receiver} value={receiver}>{receiver}</option>)}<option value="others">Others</option></select></label>}
+        <label className="text-sm font-semibold">Paid by (optional)<input type="text" maxLength={100} {...field('paidBy')} /></label>
+        <label className="text-sm font-semibold">Note or reference (optional)<textarea rows={2} maxLength={1000} {...field('notes')} /></label>
+        {(form.mode === 'upi' || form.mode === 'bank') && <label className="sm:col-span-2 text-sm font-semibold">Add receipt or attachment (optional)
+          <input type="file" accept="image/*" onChange={event => setProofFile(event.target.files[0])} className="w-full min-h-11" />
+        </label>}
+        <div className="sm:col-span-2 flex flex-wrap gap-2 pt-2">
+          <button type="button" className="ov-outline" onClick={() => navigate('/owner')}>Cancel</button>
+          <button type="submit" className="ov-primary flex-1">Review before recording</button>
+        </div>
+      </form>}
+      <div className="space-y-4">
+        {selectedHouse && <section className="rm-workspace-card space-y-2">
+          <h2 className="font-semibold">{selectedHouse.internalDoorNumber} · {selectedHouse.tenantName}</h2>
+          {unit && <p className="text-sm">Received {money(unit.collected)} · Outstanding {money(unit.outstanding)}</p>}
+          {projected != null && <p className="text-sm ov-accent">Projected outstanding {money(projected)} after approval</p>}
+          <p className="text-xs text-ink-soft">{historyLoading ? 'Checking existing entries…' : 'Existing entries for this month'}</p>
+          {existingEntries.map(row => <p className="text-sm [overflow-wrap:anywhere]" key={row.id}>{money(row.amount)} · {row.status.replaceAll('_', ' ')} · {row.applicationNumber || row.id}</p>)}
+        </section>}
+        <section className="rm-workspace-card space-y-2">
+          <h2 className="font-semibold">Current property ledger</h2>
+          {rent ? <dl className="space-y-2 text-sm">
+            {[['Expected rent', rent.expected], ['Received', rent.received], ['Outstanding', rent.outstanding], ['Pending approval', rent.pending]].map(([label, value]) => <div className="flex justify-between gap-2 border-b border-[var(--rm-border)] pb-2" key={label}><dt className="text-ink-soft">{label}</dt><dd className="font-semibold">{money(value)}</dd></div>)}
+          </dl> : <p className="rm-workspace-subtitle">Ledger totals are unavailable.</p>}
+        </section>
       </div>
-
-      <form onSubmit={submit} className="bg-paper-raised rounded-2xl border border-[var(--rm-border)] shadow-lg p-4 sm:p-5 space-y-4 max-w-xl">
-        <div className="rounded-xl bg-brand/5 border border-brand/15 p-3"><p className="text-sm font-semibold text-ink">Record a rent payment</p><p className="text-xs text-ink-soft mt-1">Choose the house and month. Existing records appear below before you submit, so you can avoid duplicate entries.</p></div>
-        <select required value={form.houseId} onChange={(e) => setForm({ ...form, houseId: e.target.value })}
-          className="w-full min-h-11 border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30">
-          <option value="">Select house</option>
-          {houses.map((h) => (
-            <option key={h.id} value={h.id}>{h.internalDoorNumber} · {h.tenantName}</option>
-          ))}
-        </select>
-
-        <input type="month" required value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })}
-          className="w-full min-h-11 border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30" />
-
-        {selectedHouse && <div className="rounded-xl border border-[var(--rm-border)] bg-paper p-3"><div className="flex items-start justify-between gap-3"><div><p className="text-xs text-ink-soft">Selected resident</p><p className="font-semibold text-ink">{selectedHouse.tenantName}</p><p className="text-xs text-ink-soft">House {selectedHouse.internalDoorNumber} · Monthly rent ₹{Number(selectedHouse.rentAmount || 0).toLocaleString('en-IN')}</p></div><span className="rounded-full bg-brand/10 text-brand px-2 py-1 text-xs font-semibold">{form.month}</span></div><div className="mt-3 border-t border-[var(--rm-border)] pt-3"><p className="text-xs font-semibold text-ink">Existing entries for this month</p>{historyLoading ? <p className="text-xs text-ink-soft mt-1">Checking records…</p> : existingEntries.length ? <div className="mt-2 space-y-2">{existingEntries.map(row => <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>{row.dateSent || 'No date'} · ₹{Number(row.amount || 0).toLocaleString('en-IN')} · {row.applicationNumber || row.id}{row.paidBy ? ` · Paid by: ${row.paidBy}` : ''}{row.notes ? ` · Note: ${row.notes}` : ''}</span><span className={`rounded-full px-2 py-1 ${row.status === 'approved' ? 'bg-green-100 text-green-700' : row.status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>{row.status === 'approved' ? 'Approved' : row.status === 'rejected' ? 'Rejected' : 'Waiting approval'}</span></div>)}</div> : <p className="text-xs text-ink-soft mt-1">No rent entry found for this month.</p>}</div></div>}
-
-        <input type="number" required min="1" placeholder="Amount (₹)" value={form.amount}
-          onChange={(e) => setForm({ ...form, amount: e.target.value })}
-          className="w-full min-h-11 border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30" />
-
-        <input type="date" required value={form.dateSent} onChange={(e) => setForm({ ...form, dateSent: e.target.value })}
-          className="w-full min-h-11 border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30" />
-
-        <div>
-          <label className="block text-xs font-medium text-ink-soft mb-1">Who paid the rent? (optional)</label>
-          <input type="text" maxLength={100} placeholder="Tenant / family member / other payer" value={form.paidBy}
-            onChange={(e) => setForm({ ...form, paidBy: e.target.value })}
-            className="w-full min-h-11 border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30" />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-ink-soft mb-1">Notes (optional)</label>
-          <textarea rows={3} maxLength={1000} placeholder="Add a note about this rent payment…" value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            className="w-full border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30 resize-y" />
-        </div>
-
-        <select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}
-          className="w-full min-h-11 border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30">
-          <option value="cash">Cash</option>
-          <option value="upi">UPI</option>
-          <option value="bank">Bank Transfer</option>
-        </select>
-
-        {form.mode === 'cash' && (
-          <select value={form.cashReceivedBy} onChange={(e) => setForm({ ...form, cashReceivedBy: e.target.value })}
-            className="w-full min-h-11 border border-[var(--rm-border)] rounded-xl px-3 py-2.5 text-sm bg-paper-raised focus:ring-2 focus:ring-brand/30">
-            {cashReceivers.map((r) => <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
-            <option value="others">Others</option>
-          </select>
-        )}
-
-        {(form.mode === 'upi' || form.mode === 'bank') && (
-          <div>
-            <label className="text-xs text-ink-soft">Proof screenshot (optional)</label>
-            <input type="file" accept="image/*" onChange={(e) => setProofFile(e.target.files[0])} className="w-full text-sm mt-2 rounded-xl border border-[var(--rm-border)] p-3" />
-          </div>
-        )}
-
-        <button disabled={saving} className="w-full min-h-12 bg-brand text-white py-3 rounded-xl text-sm font-semibold shadow-sm hover:brightness-105 disabled:opacity-60">
-          {saving ? 'Submitting…' : 'Submit Entry'}
-        </button>
-      </form>
     </div>
-  )
+  </div>
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { DoorOpen, Phone, X, Users, IndianRupee, CalendarDays, History, ChevronRight, MoreHorizontal, ShieldCheck, UserRoundPlus, UserRound, Share2 } from 'lucide-react'
+import { ArrowLeft, DoorOpen, X, Users, IndianRupee, CalendarDays, History, ChevronRight, MoreHorizontal, ShieldCheck, UserRoundPlus, UserRound, Share2 } from 'lucide-react'
 import TextField from '../shared/ui/TextField'
 import SelectField from '../shared/ui/SelectField'
 import Button from '../shared/ui/Button'
@@ -13,18 +13,21 @@ import { uploadSigned } from '../../services/cloudinaryService'
 import { getCashReceivers } from '../../services/configService'
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../shared/ui/Toast'
-import { SkeletonCard } from '../shared/ui/Skeleton'
+import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
 import BulkActions from './BulkActions'
 import { useNavigate } from 'react-router-dom'
 import { createNotification } from '../../services/notificationService'
-import { listRentHistory, listRentPaymentsForHouses, resolveMonthStatus, currentMonthStr } from '../../services/rentService'
+import { listRentHistory, currentMonthStr } from '../../services/rentService'
 import { listHouseTenantAccounts } from '../../services/tenantAccountService'
 import HouseShareModal from './HouseShareModal'
 
-export default function HouseManager() {
+export default function HouseManager({ openHouseId, assigning = false }) {
   const { user } = useAuth()
   const [houses, setHouses] = useState([])
-  const [currentRentStatuses, setCurrentRentStatuses] = useState({})
+  const [ledger, setLedger] = useState(null)
+  const [query, setQuery] = useState('')
+  const [occupancy, setOccupancy] = useState(assigning ? 'vacant' : 'all')
+  const [paymentStatus, setPaymentStatus] = useState('all')
   const [loading, setLoading] = useState(true)
   const [bookingHouse, setBookingHouse] = useState(null)
   const [vacatingHouse, setVacatingHouse] = useState(null)
@@ -43,17 +46,7 @@ export default function HouseManager() {
     try {
       const loadedHouses = await listHouses()
       setHouses(loadedHouses)
-      const payments = await listRentPaymentsForHouses(loadedHouses.map((h) => h.id))
-      const month = currentMonthStr()
-      const statuses = {}
-      for (const house of loadedHouses) {
-        if (house.status !== 'occupied') {
-          statuses[house.id] = 'vacant'
-          continue
-        }
-        statuses[house.id] = house.rentTrackingStartMonth && month < house.rentTrackingStartMonth ? 'not_tracked' : resolveMonthStatus(payments.filter((p) => p.houseId === house.id), month)
-      }
-      setCurrentRentStatuses(statuses)
+      setLedger(summarizeOwnerRent(await loadOwnerRentLedger(loadedHouses), currentMonthStr()))
     } catch (error) {
       console.error('Could not load houses or current-month rent statuses:', error)
       // Keep the house directory usable even if rent history cannot be loaded.
@@ -109,110 +102,61 @@ export default function HouseManager() {
     }
   }
 
-  const occupiedCount = houses.filter((h) => h.status === 'occupied').length
+  useEffect(() => {
+    if (openHouseId) setDetailHouse(houses.find(house => house.id === openHouseId) || null)
+  }, [houses, openHouseId])
+
+  const occupiedCount = houses.filter(house => house.status === 'occupied').length
+  const rows = new Map(ledger?.rows.map(row => [row.id, row]))
+  const visible = houses.filter(house =>
+    (occupancy === 'all' || house.status === occupancy)
+    && (paymentStatus === 'all' || rows.get(house.id)?.status === paymentStatus)
+    && [house.internalDoorNumber, house.govtDoorNumber, house.tenantName].some(value => String(value || '').toLowerCase().includes(query.trim().toLowerCase()))
+  )
+  const money = value => value == null ? '—' : '₹' + Number(value).toLocaleString('en-IN')
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-display text-xl text-ink">Houses</h2>
-          <p className="font-mono-tab text-xs text-ink-soft mt-0.5">
-            {occupiedCount} occupied · {houses.length} total · tap a house for its complete profile
-          </p>
+          <h1 className="rm-workspace-heading">{assigning ? 'Choose a house for the tenant' : 'Houses'}</h1>
+          <p className="rm-workspace-subtitle">{houses.length} houses · {occupiedCount} occupied · {houses.length - occupiedCount} vacant</p>
         </div>
-        <div className="flex items-center gap-2">
-          {bulkMode && (
-            <button onClick={toggleSelectAll} className="text-sm font-medium text-ink bg-paper border border-brass/30 px-3 py-1.5 rounded-lg hover:bg-black/5">
-              {selectedHouseIds.size === houses.length ? 'Deselect All' : 'Select All'}
-            </button>
-          )}
-          <button 
-            onClick={() => { setBulkMode(!bulkMode); setSelectedHouseIds(new Set()) }}
-            className={`text-sm font-medium px-3 py-1.5 rounded-lg transition-colors ${bulkMode ? 'bg-cover text-white' : 'bg-paper border border-brass/30 text-ink hover:bg-black/5'}`}
-          >
-            {bulkMode ? 'Cancel Bulk' : 'Bulk Select'}
+        <button className="ov-primary" onClick={() => navigate('/owner/more?tool=setup')}>+ Add house</button>
+      </div>
+      {ledger && <dl className="hidden sm:grid grid-cols-4 gap-4 border-y border-[var(--rm-border)] py-4">
+        {[
+          ['Expected rent', money(ledger.expected)], ['Received', money(ledger.received)], ['Outstanding', money(ledger.outstanding)],
+          ['Awaiting review', ledger.submissions + ' submissions · ' + money(ledger.pending)],
+        ].map(([label, value]) => <div key={label}><dt className="text-xs text-ink-soft">{label}</dt><dd className="font-semibold">{value}</dd></div>)}
+      </dl>}
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="search" aria-label="Search unit or tenant" placeholder="Search unit or tenant" className="w-full sm:w-64" value={query} onChange={event => setQuery(event.target.value)} />
+        {[['all', 'All', houses.length], ['occupied', 'Occupied', occupiedCount], ['vacant', 'Vacant', houses.length - occupiedCount]].map(([value, label, count]) =>
+          <button type="button" className="rm-filter" key={value} aria-pressed={occupancy === value} onClick={() => setOccupancy(value)}>{label} {count}</button>
+        )}
+        <select aria-label="Payment status" className="ml-auto max-w-full" value={paymentStatus} onChange={event => setPaymentStatus(event.target.value)}>
+          <option value="all">All statuses</option>{['Paid', 'Pending Approval', 'Unpaid', 'Vacant'].map(value => <option key={value}>{value}</option>)}
+        </select>
+        <button className="rm-filter" onClick={() => { setBulkMode(!bulkMode); setSelectedHouseIds(new Set()) }}>{bulkMode ? 'Cancel bulk' : 'Bulk select'}</button>
+        {bulkMode && <button className="rm-filter" onClick={toggleSelectAll}>{selectedHouseIds.size === houses.length ? 'Deselect all' : 'Select all'}</button>}
+      </div>
+      {loading ? <p role="status" className="text-ink-soft">Loading houses…</p> : <div className="rm-record-list">
+        <div className="rm-record-row rm-record-heading"><span>House / tenant</span><span>Occupancy</span><span>Monthly rent</span><span>Payment status</span><span>Outstanding</span></div>
+        {visible.map(house => {
+          const row = rows.get(house.id)
+          const vacant = house.status === 'vacant'
+          const status = vacant ? 'Available to let' : row?.status || 'Unavailable'
+          const rent = money(house.rentAmount)
+          const balance = vacant ? '—' : money(row?.outstanding)
+          return <button type="button" key={house.id} className="rm-record-row" aria-pressed={bulkMode ? selectedHouseIds.has(house.id) : undefined}
+            onClick={() => bulkMode ? toggleSelection(house.id) : assigning && vacant ? setBookingHouse(house) : setDetailHouse(house)}>
+            <span className="min-w-0"><strong>{house.internalDoorNumber || house.govtDoorNumber || house.id} · {vacant ? 'Vacant' : house.tenantName || 'Occupied'}</strong><small className="rm-record-mobile">{vacant ? 'Vacant · advertised ' + rent : 'Occupied · ' + rent + ' / month'}</small><small className="rm-record-mobile" data-status={status}>{status}</small></span>
+            <span>{vacant ? 'Available to let' : 'Occupied'}</span><span>{rent}</span><span data-status={status}>{status}</span><strong>{balance}</strong>
           </button>
-        </div>
-      </div>
-
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {loading ? (
-          Array.from({ length: 6 }).map((_, i) => (
-            <motion.div
-              key={`skeleton-${i}`}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05, duration: 0.3 }}
-            >
-              <SkeletonCard />
-            </motion.div>
-          ))
-        ) : (
-          houses.map((h, i) => (
-            <motion.div
-              key={h.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05, duration: 0.3 }}
-              className={`rm-house-card bg-paper-raised rounded-2xl shadow-sm border overflow-hidden transition-colors ${selectedHouseIds.has(h.id) ? 'border-cover' : 'border-brass/20'}`}
-              onClick={() => bulkMode ? toggleSelection(h.id) : setDetailHouse(h)}
-            >
-              {/* Door plate header */}
-              <div className="rm-house-card-header bg-cover text-paper px-4 py-3 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {bulkMode && (
-                    <input 
-                      type="checkbox" 
-                      checked={selectedHouseIds.has(h.id)}
-                      onChange={() => {}}
-                      className="w-4 h-4 rounded text-cover border-paper bg-white cursor-pointer mr-2 accent-brass"
-                    />
-                  )}
-                  <DoorOpen size={16} className="text-brass-light" />
-                  <span className="font-display text-lg tracking-wide">{h.internalDoorNumber}</span>
-                </div>
-                <div className="flex flex-wrap items-center justify-end gap-1.5">
-                  <span className={`stamp ${h.status === 'occupied' ? 'stamp-green' : 'stamp-ink'} !rotate-0 !text-[0.62rem]`}>
-                    {h.status}
-                  </span>
-                  {h.status === 'occupied' && currentRentStatuses[h.id] && (() => {
-                    const rentStatus = currentRentStatuses[h.id]
-                    const label = rentStatus === 'paid' ? 'RENT PAID' : rentStatus === 'waiting_approval' ? 'RENT WAITING' : rentStatus === 'not_paid' ? 'RENT UNPAID' : rentStatus === 'not_tracked' ? 'NOT TRACKED' : 'RENT STATUS'
-                    const styles = rentStatus === 'paid' ? 'rm-house-paid border-emerald-300 text-emerald-200 bg-emerald-900/30' : rentStatus === 'waiting_approval' ? 'rm-house-waiting border-amber-300 text-amber-100 bg-amber-900/30' : rentStatus === 'not_tracked' ? 'border-white/30 text-white/70 bg-white/10' : 'rm-house-unpaid border-red-300 text-red-100 bg-red-900/30'
-                    return <span title={`Current month (${currentMonthStr()}): ${label}`} className={`inline-flex items-center rounded-full border px-2 py-1 text-[0.58rem] font-bold tracking-wide ${styles}`}>{label}</span>
-                  })()}
-                </div>
-              </div>
-
-              <div className="p-4">
-                <p className="text-xs text-ink-soft mb-2">Govt door no: {h.govtDoorNumber}</p>
-                {h.status === 'occupied' ? (
-                  <>
-                    <p className="text-sm font-medium text-ink">{h.tenantName}</p>
-                    <p className="text-xs text-ink-soft flex items-center gap-1 mt-0.5"><Phone size={11} />{h.tenantPhone}</p>
-                    <p className="rm-house-rent font-mono-tab text-sm text-brass mt-2">₹{h.rentAmount}<span className="text-ink-soft">/mo</span></p>
-                    <div className="mt-3 flex flex-wrap items-center gap-2"><p className="text-xs text-ink-soft flex-1">Tap for complete house details →</p><button type="button" onClick={(e) => { e.stopPropagation(); navigate('/owner/manual-entry', { state: { houseId: h.id } }) }} className="min-h-10 rounded-xl bg-brand text-white px-3 py-2 text-xs font-semibold shadow-sm hover:brightness-105">+ Enter rent</button></div>
-                  </>
-                ) : (
-                  !bulkMode && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); setBookingHouse(h) }}
-                      className="mt-1 text-xs bg-cover text-paper px-3 py-1.5 rounded-full font-medium hover:bg-cover-dark transition"
-                    >
-                      Book this house
-                    </button>
-                  )
-                )}
-              </div>
-            </motion.div>
-          ))
-        )}
-        {!loading && houses.length === 0 && (
-          <p className="text-sm text-ink-soft col-span-full">
-            No houses yet — add your properties once under More → Property Setup, then manage bookings and vacates here.
-          </p>
-        )}
-      </div>
+        })}
+        {!visible.length && <p className="p-4 text-sm text-ink-soft">No houses match the selected filters.</p>}
+      </div>}
 
       {detailHouse && (
         <HouseDetailModal
@@ -243,6 +187,7 @@ export default function HouseManager() {
 
 
 function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
+  const navigate = useNavigate()
   const { showToast } = useToast()
   const [tab, setTab] = useState('overview')
   const [history, setHistory] = useState([])
@@ -254,6 +199,7 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
   const [fixtures, setFixtures] = useState([])
   const [ownerNotes, setOwnerNotes] = useState('')
   const [correctingPayment, setCorrectingPayment] = useState(null)
+  const [historyVersion, setHistoryVersion] = useState(0)
   const [members, setMembers] = useState(Array.isArray(house.householdMembers) ? house.householdMembers : [])
 
   useEffect(() => {
@@ -269,13 +215,15 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
       .then(([h, p, a]) => { if (live) { setHistory(h); setPayments(p); setAccounts(a); setLoading(false) } })
       .catch(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [house.id])
+  }, [house.id, historyVersion])
 
   const approved = payments.filter(p => p.status === 'approved')
   const paidTotal = approved.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+  const currentMonth = currentMonthStr()
+  const rent = summarizeOwnerRent([{ ...house, history, payments }], currentMonth)
   const currentAccountCount = accounts.length
   const currentMembers = Number(house.memberCount || house.familyMemberCount || currentAccountCount || 1)
-  const currentHistory = history.find(h => !h.movedOutAt)
+
   async function saveHouseDetails() {
     setDetailSaving(true)
     try { await updateHouseDetails(house.id, { colors: houseColors, fixtures, notes: ownerNotes }); window.dispatchEvent(new CustomEvent('rm:house-details-updated', { detail: { houseId: house.id, colors: houseColors, fixtures } })) }
@@ -291,18 +239,18 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
   return (
     <div className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <motion.div initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="w-full max-w-3xl max-h-[calc(100dvh-env(safe-area-inset-bottom))] sm:max-h-[92vh] overflow-hidden rounded-t-3xl sm:rounded-3xl bg-paper-raised border border-[var(--rm-border)] shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)]">
-        <div className="px-5 sm:px-7 py-5 bg-cover text-paper flex items-start justify-between gap-4">
+        <div className="px-5 sm:px-7 py-5 border-b border-[var(--rm-border)] flex items-start justify-between gap-4">
           <div>
-            <p className="text-[10px] uppercase tracking-[.18em] text-brass-light font-bold">House profile</p>
-            <h2 className="font-display text-2xl font-extrabold mt-1">{house.internalDoorNumber}</h2>
-            <p className="text-sm text-paper/70 mt-1">{house.govtDoorNumber || 'Government door number not set'}</p>
+            <button onClick={onClose} className="ov-link inline-flex items-center gap-2"><ArrowLeft size={16} /> Houses</button>
+            <h2 className="rm-workspace-heading">House {house.internalDoorNumber}</h2>
+            <p className="rm-workspace-subtitle mt-1">{house.govtDoorNumber || 'Government door number not set'}</p>
           </div>
           <button onClick={onClose} className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center" aria-label="Close"><X size={20}/></button>
         </div>
 
         <div className="px-4 sm:px-7 pt-3 border-b border-[var(--rm-border)] overflow-x-auto sticky top-0 bg-paper-raised z-10">
           <div className="flex gap-1 min-w-max pb-0.5">
-            {[['overview','Overview'],['residents','Residents'],['rent','Rent history'],['history','Occupancy history']].map(([id,label]) => (
+            {[['overview','Overview'],['residents','Residents'],['rent','Payment history'],['history','Occupancy history']].map(([id,label]) => (
               <button key={id} onClick={() => setTab(id)} className={`px-4 py-2.5 rounded-t-xl text-sm font-semibold ${tab===id ? 'text-brand border-b-2 border-brand bg-brand/5' : 'text-ink-soft'}`}>{label}</button>
             ))}
           </div>
@@ -312,6 +260,15 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
           {loading ? <div className="py-14 text-center text-sm text-ink-soft">Loading house history…</div> : (
             <>
               {tab === 'overview' && <div className="space-y-5">
+                <section className="rm-workspace-card">
+                  <h3 className="font-semibold">{new Date(currentMonth + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })} · Rent</h3>
+                  <dl className="mt-3 grid grid-cols-2 gap-3">
+                    <div><dt className="text-xs text-ink-soft">Received</dt><dd className="text-2xl font-semibold">₹{rent.received.toLocaleString('en-IN')}</dd></div>
+                    <div><dt className="text-xs text-ink-soft">Rent outstanding</dt><dd className="text-2xl font-semibold">₹{rent.outstanding.toLocaleString('en-IN')}</dd></div>
+                  </dl>
+                </section>
+                {house.status === 'vacant' && <button className="ov-primary" onClick={onBook}>Assign tenant</button>}
+                {house.status === 'occupied' && <button className="ov-outline" onClick={() => navigate('/owner/manual-entry', { state: { houseId: house.id } })}>Enter rent</button>}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   <InfoStat icon={DoorOpen} label="Status" value={house.status === 'occupied' ? 'Occupied' : 'Vacant'} />
                   <InfoStat icon={Users} label="People" value={currentMembers} />
@@ -363,7 +320,7 @@ function HouseDetailModal({ house, user, onClose, onVacate, onBook }) {
                 <div className="space-y-2">{accounts.length ? accounts.map(a => <div key={a.uid} className="rounded-2xl border border-[var(--rm-border)] bg-paper p-4 flex items-center gap-3"><div className="w-11 h-11 rounded-xl bg-brand/10 text-brand flex items-center justify-center font-bold">{(a.name || '?')[0]}</div><div className="min-w-0 flex-1"><p className="font-semibold text-ink truncate">{a.name}</p><p className="text-xs text-ink-soft truncate">{a.accountType === 'sub' ? `${a.relationship || 'Family member'} · Family account` : 'Main tenant account'}</p><p className="text-xs text-ink-soft truncate">{a.email || 'No email'}</p></div><span className="text-xs rounded-full px-2.5 py-1 bg-brand/10 text-brand font-semibold">{a.accountType === 'sub' ? 'Sub account' : 'Main'}</span></div>) : <p className="text-sm text-ink-soft py-4 text-center">No tenant login accounts found.</p>}</div>
               </div>}
 
-              {tab === 'rent' && <div><div className="grid grid-cols-2 gap-3 mb-4"><InfoStat icon={IndianRupee} label="Approved total" value={`₹${paidTotal.toLocaleString('en-IN')}`} /><InfoStat icon={History} label="Payments" value={payments.length} /></div><div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3 text-xs mb-4">Mistaken approved entries can be corrected or reversed using the secure action. The system records an audit trail; do not delete payment records manually.</div><div className="space-y-2">{payments.slice(0, 30).map(p => <div key={p.id} className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-paper border border-[var(--rm-border)]"><div className="flex-1"><p className="text-sm font-semibold text-ink">{p.month}</p><p className="text-xs text-ink-soft">{p.mode || '—'} · {p.tenantId === house.currentTenantId ? 'Current tenant' : 'House account'}</p></div><p className="font-mono-tab text-sm text-ink">₹{Number(p.amount || 0).toLocaleString('en-IN')}</p><span className={`text-[10px] px-2 py-1 rounded-full font-bold ${p.status==='approved'?'bg-emerald-100 text-emerald-700':p.status==='waiting_approval'?'bg-amber-100 text-amber-700':'bg-red-100 text-red-700'}`}>{p.status.replace('_',' ')}</span>{p.status === 'approved' && <button onClick={()=>setCorrectingPayment(p)} className="text-[11px] font-bold text-amber-700 border border-amber-300 rounded-lg px-2.5 py-1.5">Correct / reverse</button>}</div>)}{payments.length===0 && <p className="text-sm text-ink-soft py-8 text-center">No rent payments recorded yet.</p>}</div>{correctingPayment && <SecurePaymentCorrection payment={correctingPayment} onClose={()=>setCorrectingPayment(null)} onSaved={()=>{setCorrectingPayment(null);load()}} />}</div>}
+              {tab === 'rent' && <div><div className="grid grid-cols-2 gap-3 mb-4"><InfoStat icon={IndianRupee} label="Approved total" value={`₹${paidTotal.toLocaleString('en-IN')}`} /><InfoStat icon={History} label="Payments" value={payments.length} /></div><div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3 text-xs mb-4">Mistaken approved entries can be corrected or reversed using the secure action. The system records an audit trail; do not delete payment records manually.</div><div className="space-y-2">{payments.slice(0, 30).map(p => <div key={p.id} className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-paper border border-[var(--rm-border)]"><div className="flex-1"><p className="text-sm font-semibold text-ink">{p.month}</p><p className="text-xs text-ink-soft">{p.mode || '—'} · {p.tenantId === house.currentTenantId ? 'Current tenant' : 'House account'}</p></div><p className="font-mono-tab text-sm text-ink">₹{Number(p.amount || 0).toLocaleString('en-IN')}</p><span className={`text-[10px] px-2 py-1 rounded-full font-bold ${p.status==='approved'?'bg-emerald-100 text-emerald-700':p.status==='waiting_approval'?'bg-amber-100 text-amber-700':'bg-red-100 text-red-700'}`}>{p.status.replace('_',' ')}</span>{p.status === 'approved' && <button onClick={()=>setCorrectingPayment(p)} className="text-[11px] font-bold text-amber-700 border border-amber-300 rounded-lg px-2.5 py-1.5">Correct / reverse</button>}</div>)}{payments.length===0 && <p className="text-sm text-ink-soft py-8 text-center">No rent payments recorded yet.</p>}</div>{correctingPayment && <SecurePaymentCorrection payment={correctingPayment} onClose={()=>setCorrectingPayment(null)} onSaved={()=>{setCorrectingPayment(null);setHistoryVersion(version => version + 1)}} />}</div>}
 
               {tab === 'history' && <div className="space-y-3">{history.map((h, i) => <div key={h.id} className="relative pl-7 pb-3"><div className="absolute left-1.5 top-1.5 w-3 h-3 rounded-full bg-brand ring-4 ring-brand/10"/><div className="rounded-2xl border border-[var(--rm-border)] bg-paper p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-semibold text-ink">{h.name || 'Resident'}</p><p className="text-xs text-ink-soft mt-1">Moved in {h.moveInDate || (h.movedInAt ? new Date(h.movedInAt).toLocaleDateString('en-IN') : '—')} {h.moveInDateApproximate ? '(approx.)' : ''}</p></div><span className="text-xs rounded-full px-2.5 py-1 bg-paper-raised border border-[var(--rm-border)] text-ink-soft">{h.movedOutAt ? 'Past resident' : 'Current'}</span></div>{h.movedOutAt && <p className="text-xs text-ink-soft mt-3">Moved out {new Date(h.movedOutAt).toLocaleDateString('en-IN')} · Advance deducted ₹{Number(h.advanceDeducted || 0).toLocaleString('en-IN')} · Returned ₹{Number(h.balanceReturned || 0).toLocaleString('en-IN')}</p>}</div></div>)}{history.length===0 && <p className="text-sm text-ink-soft py-8 text-center">No occupancy history yet.</p>}</div>}
             </>

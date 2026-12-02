@@ -8,7 +8,7 @@ function allowedProperties(properties, user) {
   return properties.filter(p => user.propertyAccess.includes(p.id))
 }
 
-export default function PropertySwitcher() {
+export default function PropertySwitcher({ onPropertyName }) {
   const { user } = useAuth()
   const [properties, setProperties] = useState([])
   const [activeId, setActiveId] = useState('')
@@ -21,13 +21,16 @@ export default function PropertySwitcher() {
     setLoading(true)
     setLoadError('')
     try {
-    const all = await getProperties()
-    const props = allowedProperties(all, user)
-    setProperties(props)
-    const saved = getActivePropertyId()
-    const id = saved && props.some(p => p.id === saved) ? saved : props[0]?.id || ''
-    setActiveId(id)
-    if (id) setActivePropertyId(id)
+      const all = await getProperties()
+      const props = allowedProperties(all, user)
+      setProperties(props)
+      const saved = getActivePropertyId()
+      const id = saved && props.some(p => p.id === saved) ? saved : props[0]?.id || ''
+      setActiveId(id)
+      if (id && id !== saved) {
+        setActivePropertyId(id)
+        window.dispatchEvent(new CustomEvent('rm:property-changed', { detail: { id } }))
+      }
     } catch (error) { setLoadError(error.message || 'Could not load apartments') } finally { setLoading(false) }
   }
 
@@ -58,6 +61,7 @@ export default function PropertySwitcher() {
   }, [user?.uid, JSON.stringify(user?.propertyAccess)])
 
   const active = properties.find(p => p.id === activeId) || { name: 'My Apartment' }
+  useEffect(() => { onPropertyName?.(active.name) }, [active.name, onPropertyName])
   const canSwitch = properties.length >= 1 || !!loadError
 
   function switchProperty(id) {
@@ -71,12 +75,12 @@ export default function PropertySwitcher() {
   }
 
   return <div className="relative min-w-0" ref={dropdownRef}>
-    <button onClick={() => canSwitch && setIsOpen(v => !v)} disabled={!canSwitch} className={`flex min-w-0 max-w-[clamp(8rem,38vw,16rem)] items-center gap-2 bg-paper/10 px-2.5 py-2 rounded-xl text-sm font-semibold ${canSwitch ? 'hover:bg-paper/20 transition' : 'cursor-default opacity-90'}`} aria-haspopup={canSwitch ? 'menu' : undefined} aria-expanded={canSwitch ? isOpen : undefined} aria-label={`Current apartment: ${active.name}`}>
-      <Building2 size={16} />
-      <span className="min-w-0 max-w-[6.5rem] sm:max-w-40 truncate">{active.name}</span>
+    <button onClick={() => canSwitch && setIsOpen(v => !v)} disabled={!canSwitch} className={`flex min-w-0 max-w-[clamp(8rem,38vw,16rem)] items-center gap-1 rounded-md text-sm font-semibold ${canSwitch ? 'hover:bg-paper/20 transition' : 'cursor-default opacity-90'}`} aria-haspopup={canSwitch ? 'menu' : undefined} aria-expanded={canSwitch ? isOpen : undefined} aria-label={`Current apartment: ${active.name}`}>
+
+      <span className="min-w-0 max-w-[44vw] sm:max-w-56 truncate">{active.name}</span>
       {canSwitch && <ChevronDown size={14} className="opacity-70" />}
     </button>
-    {isOpen && <div role="menu" className="absolute left-0 sm:right-0 sm:left-auto mt-2 w-64 max-w-[calc(100vw-1.5rem)] bg-paper rounded-2xl shadow-xl border border-brass/20 overflow-hidden z-[80]">
+    {isOpen && <div role="menu" className="absolute left-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] bg-paper rounded-2xl shadow-xl border border-brass/20 overflow-hidden z-[80]">
       <div className="px-4 py-3 text-[11px] uppercase tracking-wider text-ink-soft border-b border-brass/10">Switch apartment</div>
       {properties.map(p => <button role="menuitem" key={p.id} onClick={() => switchProperty(p.id)} className={`w-full flex items-center gap-3 text-left px-4 py-3 text-sm ${activeId === p.id ? 'bg-brand/10 text-brand font-bold' : 'text-ink hover:bg-paper-raised'}`}><Building2 size={16}/><span className="flex-1 truncate">{p.name}</span>{activeId === p.id && <Check size={16}/>}</button>)}
       {loading && <p className="p-4 text-sm text-ink-soft">Loading apartments…</p>}

@@ -1,20 +1,19 @@
 import React, { useEffect, useState } from 'react'
 import { Printer } from 'lucide-react'
-import { collection, getDocs } from 'firebase/firestore'
-import { db } from '../../services/firebase'
-import { listHouses } from '../../services/houseService'
-import { listRentHistory } from '../../services/rentService'
+import { useLocation } from 'react-router-dom'
+import { currentMonthStr } from '../../services/rentService'
+import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
 import { listEbBillCycles, listEbPaymentsForBill } from '../../services/ebBillService'
 import { listWaterBillCycles, listWaterPaymentsForBill } from '../../services/waterBillService'
 import { listExpenses } from '../../services/expenseService'
 import { useToast } from '../shared/ui/Toast'
 
-import { activeInMonth } from '../../utils/rentPeriod'
 
-function money(value) { return `₹${Math.round(Number(value) || 0).toLocaleString('en-IN')}` }
+function money(value) { return `₹${(Number(value) || 0).toLocaleString('en-IN')}` }
 
 export default function MonthlyReport() {
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7))
+  const { state } = useLocation()
+  const [month, setMonth] = useState(() => state?.month || currentMonthStr())
   const [loading, setLoading] = useState(true)
   const [report, setReport] = useState(null)
   const { showToast } = useToast()
@@ -26,7 +25,7 @@ export default function MonthlyReport() {
     const d = new Date()
     d.setDate(1)
     for (let i = 0; i < 12; i++) {
-      opts.push(d.toISOString().slice(0, 7))
+      opts.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'))
       d.setMonth(d.getMonth() - 1)
     }
     return opts
@@ -35,26 +34,7 @@ export default function MonthlyReport() {
   async function loadReport() {
     setLoading(true)
     try {
-      const houses = await listHouses()
-      const houseRows = await Promise.all(houses.map(async house => {
-        const [historySnap, payments] = await Promise.all([getDocs(collection(db, 'houses', house.id, 'history')), listRentHistory(house.id)])
-        const history = historySnap.docs.map(d => d.data())
-        const active = history.filter(p => p.month == null && activeInMonth(p, month))
-        const currentHistory = active[active.length - 1]
-        const expected = Number(currentHistory?.rentAmount || (house.status === 'occupied' ? house.rentAmount : 0) || 0)
-        const payment = payments.find(p => p.month === month && p.status === 'approved')
-        return {
-          door: house.internalDoorNumber || house.govtDoorNumber || house.id,
-          tenant: currentHistory?.name || house.tenantName || '—',
-          expected,
-          collected: Number(payment?.amount || 0),
-          status: payment ? 'Paid' : expected ? 'Pending' : 'Vacant',
-          date: payment?.approvedAt || payment?.dateSent || null,
-        }
-      }))
-
-      const expectedRent = houseRows.reduce((sum, row) => sum + row.expected, 0)
-      const collectedRent = houseRows.reduce((sum, row) => sum + row.collected, 0)
+      const rent = summarizeOwnerRent(await loadOwnerRentLedger(), month)
       const [ebCycles, waterCycles, expenses] = await Promise.all([
         listEbBillCycles(), listWaterBillCycles(), listExpenses(month)
       ])
@@ -72,10 +52,10 @@ export default function MonthlyReport() {
       const expenseTotal = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
 
       setReport({
-        expectedRent, collectedRent, pendingRent: Math.max(0, expectedRent - collectedRent),
-        collectionRate: expectedRent ? Math.round((collectedRent / expectedRent) * 100) : 0,
-        houseBreakdown: houseRows, ebTotal, ebCollected, waterTotal, waterCollected, expenseTotal,
-        netIncome: collectedRent - expenseTotal,
+        expectedRent: rent.expected, collectedRent: rent.received,
+        pendingRent: rent.outstanding, pendingApproval: rent.pending, collectionRate: rent.rate ?? 0,
+        houseBreakdown: rent.rows, ebTotal, ebCollected, waterTotal, waterCollected, expenseTotal,
+        netIncome: rent.received - expenseTotal,
       })
     } catch (err) {
       console.error(err)
@@ -97,10 +77,10 @@ export default function MonthlyReport() {
       <div id="printable-report" className="space-y-6">
         <div className="text-center hidden print:block mb-6"><h1 className="text-2xl font-bold text-ink">MONTHLY REPORT</h1><p className="text-ink-soft mt-1">{month}</p></div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[['Expected rent',report.expectedRent,'text-ink'],['Rent collected',report.collectedRent,'text-stamp-green'],['Pending rent',report.pendingRent,'text-stamp-red'],['Collection rate',`${report.collectionRate}%`,'text-ink']].map(([label,value,cls]) => <div key={label} className="bg-paper-raised p-4 rounded-xl border border-brass/20"><p className="text-xs text-ink-soft uppercase tracking-wider">{label}</p><p className={`text-2xl font-bold ${cls} mt-1`}>{typeof value === 'string' ? value : money(value)}</p></div>)}
+          {[['Expected rent',report.expectedRent,'text-ink'],['Rent collected',report.collectedRent,'text-stamp-green'],['Outstanding rent',report.pendingRent,'text-stamp-red'],['Pending approval',report.pendingApproval,'text-ink'],['Collection rate',`${report.collectionRate}%`,'text-ink']].map(([label,value,cls]) => <div key={label} className="bg-paper-raised p-4 rounded-xl border border-brass/20"><p className="text-xs text-ink-soft uppercase tracking-wider">{label}</p><p className={`text-2xl font-bold ${cls} mt-1`}>{typeof value === 'string' ? value : money(value)}</p></div>)}
         </div>
 
-        <div className="bg-paper-raised rounded-xl border border-brass/20 overflow-hidden"><div className="p-4 border-b border-brass/20"><h3 className="font-semibold text-ink">House-wise rent</h3></div><div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="text-xs text-ink-soft uppercase bg-paper"><tr>{['Door','Tenant','Expected','Collected','Status','Paid'].map(h=><th key={h} className="px-4 py-3">{h}</th>)}</tr></thead><tbody className="divide-y divide-brass/10">{report.houseBreakdown.map(h=><tr key={h.door}><td className="px-4 py-3 font-medium">{h.door}</td><td className="px-4 py-3">{h.tenant}</td><td className="px-4 py-3">{money(h.expected)}</td><td className="px-4 py-3">{money(h.collected)}</td><td className="px-4 py-3"><span className={`px-2 py-1 rounded text-xs font-medium ${h.status==='Paid'?'bg-green-100 text-green-800':h.status==='Pending'?'bg-red-100 text-red-800':'bg-gray-100 text-gray-600'}`}>{h.status}</span></td><td className="px-4 py-3">{h.date ? new Date(h.date).toLocaleDateString('en-IN') : '—'}</td></tr>)}</tbody></table></div></div>
+        <div className="bg-paper-raised rounded-xl border border-brass/20 overflow-hidden"><div className="p-4 border-b border-brass/20"><h3 className="font-semibold text-ink">House-wise rent</h3></div><div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="text-xs text-ink-soft uppercase bg-paper"><tr>{['Door','Tenant','Expected','Collected','Pending approval','Outstanding','Status','Paid'].map(h=><th key={h} className="px-4 py-3">{h}</th>)}</tr></thead><tbody className="divide-y divide-brass/10">{report.houseBreakdown.map(h=><tr key={h.id}><td className="px-4 py-3 font-medium">{h.door}</td><td className="px-4 py-3">{h.tenant || "—"}</td><td className="px-4 py-3">{money(h.expected)}</td><td className="px-4 py-3">{money(h.collected)}</td><td className="px-4 py-3">{money(h.pending)}</td><td className="px-4 py-3">{money(h.outstanding)}</td><td className="px-4 py-3"><span className={`px-2 py-1 rounded text-xs font-medium ${h.status==='Paid'?'bg-green-100 text-green-800':h.status==='Unpaid'?'bg-red-100 text-red-800':'bg-gray-100 text-gray-600'}`}>{h.status}</span></td><td className="px-4 py-3">{h.date ? new Date(h.date).toLocaleDateString('en-IN') : '—'}</td></tr>)}</tbody></table></div></div>
 
         <div className="grid md:grid-cols-2 gap-4">
           <div className="bg-paper-raised p-4 rounded-xl border border-brass/20 space-y-3"><h3 className="font-semibold text-ink border-b border-brass/20 pb-2">Utilities</h3><div className="flex justify-between text-sm"><span className="text-ink-soft">EB billed / collected</span><span className="font-medium">{money(report.ebTotal)} / {money(report.ebCollected)}</span></div><div className="flex justify-between text-sm"><span className="text-ink-soft">Water billed / collected</span><span className="font-medium">{money(report.waterTotal)} / {money(report.waterCollected)}</span></div><div className="flex justify-between text-sm"><span className="text-ink-soft">Expenses</span><span className="font-medium text-stamp-red">− {money(report.expenseTotal)}</span></div></div>

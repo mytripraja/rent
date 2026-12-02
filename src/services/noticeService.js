@@ -171,8 +171,8 @@ export async function listActiveNotices() {
   return filterActiveNotices(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
 }
 
-export async function listActiveNoticesForHouses(houseIds) {
-  return filterActiveNotices(await loadNoticesForHouseIds(houseIds))
+export async function listActiveNoticesForHouses(houseIds, propertyId = null) {
+  return filterActiveNotices(await loadNoticesForHouseIds(houseIds, propertyId))
 }
 
 export async function listAllNotices() {

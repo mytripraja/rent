@@ -1,6 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-const usePreview = !import.meta.env.VITE_FIREBASE_API_KEY || window.location.pathname === '/design-preview'
+const usePreview = window.location.pathname.replace(/\/$/, '') === '/design-preview'
 const App = React.lazy(() => usePreview ? import('./modules/preview/DesignWorkspace') : import('./App.jsx'))
 import './index.css'
 

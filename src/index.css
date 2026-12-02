@@ -611,3 +611,24 @@ input, textarea, select { border-radius: 8px; }
   .rm-owner-sidebar button{padding:6px 10px}
   .rm-owner-sidebar .truncate{white-space:normal}
 }
+
+.dark {
+  --rm-brand-forest: #86efac;
+  --rm-action-primary: #166534;
+  --rm-primary-ink: #102018;
+  --rm-surface-background: #0d1321;
+  --rm-surface-card: #111827;
+  --rm-text-primary: #f1f5f9;
+  --rm-text-secondary: #a8b5c9;
+  --rm-border: #273449;
+  --rm-border-strong: #41516a;
+  --rm-surface-success: #14352a;
+  --rm-pending-surface: #392a15;
+  --rm-pending-text: #fde68a;
+  --rm-danger-surface: #36191f;
+  --rm-danger-text: #fca5a5;
+}
+.rm-a11y-contrast, .rm-a11y-contrast.dark { --rm-border: #8290a3; --rm-border-strong: #8290a3; }
+
+.dark .bg-cover { background-color: #14532d !important; }
+.dark .rm-house-card { background: var(--rm-surface-card) !important; }
