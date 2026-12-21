@@ -1,3 +1,4 @@
+import DsRentLink from './DsRentLink'
 import { useState } from 'react'
 import { useToast } from '../shared/ui/Toast'
 import { listHouses, listPastTenants } from '../../services/houseService'
@@ -69,6 +70,7 @@ export default function DataBackup() {
   return (
     <div className="space-y-4">
       <h2 className="text-lg font-semibold text-ink">Data Backup</h2>
+      <DsRentLink />
       <div className="bg-paper-raised p-5 rounded-xl border border-brass/20 shadow-sm space-y-4">
         <p className="text-sm text-ink-soft">
           Download a backup of the currently selected apartment's houses, tenants, rent payments, and EB bills in JSON format.
