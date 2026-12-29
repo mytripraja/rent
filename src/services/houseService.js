@@ -37,11 +37,12 @@ async function syncDirectoryEntry(houseId, house) {
 
 let ownerHouseAccessCache = null
 let ownerHouseAccessCacheAt = 0
+let ownerHouseAccessCacheUid = null
 
 async function canReadLegacyHouseRecords() {
   const now = Date.now()
-  if (ownerHouseAccessCache && now - ownerHouseAccessCacheAt < 15000) return ownerHouseAccessCache
   const uid = auth.currentUser?.uid
+  if (ownerHouseAccessCacheUid === uid && ownerHouseAccessCache !== null && now - ownerHouseAccessCacheAt < 15000) return ownerHouseAccessCache
   if (!uid) return false
   try {
     const snap = await getDoc(doc(db, 'users', uid))
@@ -52,6 +53,8 @@ async function canReadLegacyHouseRecords() {
     // assigned to the default apartment. Restricted co-owners must stay on the
     // propertyId query so the database remains the security boundary.
     const allowed = profile.role === 'admin' || (profile.role === 'owner' && !Object.prototype.hasOwnProperty.call(profile, 'propertyAccess'))
+    if (auth.currentUser?.uid !== uid) return false
+    ownerHouseAccessCacheUid = uid
     ownerHouseAccessCache = allowed
     ownerHouseAccessCacheAt = now
     return allowed
@@ -454,3 +457,4 @@ export async function updateHouseDetails(houseId, { colors, fixtures, notes }) {
 export async function setBlueprintVisibility(houseId, visible) {
   await updateDoc(doc(db, 'houses', houseId), { blueprintVisibleToTenants: !!visible })
 }
+

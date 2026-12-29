@@ -60,3 +60,15 @@ it('uses the effective rent for historical months and respects the tracking star
   expect(summarizeOwnerRent([house], '2024-03').expected).toBe(4500)
   expect(summarizeOwnerRent([house], '2024-04').expected).toBe(6000)
 })
+
+
+it('calendar totals only approved payments and distinguishes a pending balance', async () => {
+  const { default: PaymentCalendar } = await import('../modules/owner/PaymentCalendar')
+  const { ToastProvider } = await import('../modules/shared/ui/Toast')
+  render(<ToastProvider><PaymentCalendar /></ToastProvider>)
+  const table = await screen.findByRole('table')
+  const row = within(table).getAllByRole('row')[1]
+  expect(within(row).getByText('Waiting')).toBeInTheDocument()
+  expect(within(row).getByText('₹1,000')).toBeInTheDocument()
+  expect(within(row).queryByText('₹1,500')).not.toBeInTheDocument()
+})

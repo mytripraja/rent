@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { listPendingApprovals, approvePayment, rejectPayment, currentMonthStr } from '../../services/rentService'
 
@@ -10,7 +10,6 @@ import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRen
 import { getPaymentProofUrl } from '../../services/cloudinaryService'
 
 import { listHouses } from '../../services/houseService'
-import { listRentHistory } from '../../services/rentService'
 
 export default function RentApprovalQueue({ onPendingCount }) {
   const { user } = useAuth()
@@ -37,11 +36,14 @@ export default function RentApprovalQueue({ onPendingCount }) {
   const [view, setView] = useState(state?.view || 'pending')
   const [historyRows, setHistoryRows] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const refreshSeq = useRef(0)
   const [historyMonth, setHistoryMonth] = useState(state?.month || currentMonthStr())
 
-  useEffect(() => { refresh() }, [])
+  useEffect(() => { refresh(); return () => { refreshSeq.current++ } }, [])
 
   async function refresh() {
+    const seq = ++refreshSeq.current
     setLoadingApprovals(true)
     setApprovalError('')
     try {
@@ -50,32 +52,34 @@ export default function RentApprovalQueue({ onPendingCount }) {
       // payment, so the page no longer waits for a separate full house query.
       const houseList = await listHouses()
       const approvals = await listPendingApprovals(houseList.map(house => house.id))
-      setHistoryLoading(true)
-      const historyResults = await Promise.all(houseList.map(async h => {
-        try { return (await listRentHistory(h.id)).map(p => ({ ...p, _house: h })) }
-        catch (e) { console.warn('Could not load rent history for house', h.id, e); return [] }
-      }))
-      setHistoryRows(historyResults.flat().sort((a,b) => Number(b.submittedAt || b.approvedAt || 0) - Number(a.submittedAt || a.approvedAt || 0)))
-      setHistoryLoading(false)
-      const configPromise = getAppConfig()
+      if (refreshSeq.current !== seq) return
       const hMap = Object.fromEntries(houseList.map(house => [house.id, house]))
-      approvals.forEach(p => { if (p._house) hMap[p.houseId] = p._house })
+      approvals.forEach(p => { if (p._house) hMap[p.houseId] = { ...hMap[p.houseId], ...p._house } })
       setHouseMap(hMap)
       const selectedIds = new Set(houseList.map(house => house.id))
       const scoped = approvals.filter(payment => selectedIds.has(payment.houseId))
       setPending(scoped)
       onPendingCount?.(scoped.filter(payment => payment.month === currentMonthStr()).length)
-      loadOwnerRentLedger(houseList).then(setLedger).catch(() => setLedger(null))
-      // Show approvals as soon as they arrive; config is only needed for late-fee
-      // calculation and must never block the approval list.
-      configPromise.then(config => { setReceivers(config.cashReceivers || []) }).catch(() => {})
+      setLoadingApprovals(false)
+      setHistoryLoading(true)
+      setHistoryError('')
+      setLedger(null)
+      setHistoryRows([])
+      loadOwnerRentLedger(houseList).then(rows => {
+        if (refreshSeq.current !== seq) return
+        setLedger(rows)
+        setHistoryRows(rows.flatMap(h => h.payments.map(p => ({ ...p, _house: h }))).sort((a,b) => Number(b.submittedAt || b.approvedAt || 0) - Number(a.submittedAt || a.approvedAt || 0)))
+      }).catch(() => { if (refreshSeq.current === seq) setHistoryError('Could not load payment history. Retry to refresh.') })
+        .finally(() => { if (refreshSeq.current === seq) setHistoryLoading(false) })
+      getAppConfig().then(config => { if (refreshSeq.current === seq) setReceivers(config.cashReceivers || []) }).catch(() => {})
     } catch (error) {
+      if (refreshSeq.current !== seq) return
       console.error('Error fetching approvals', error)
       showToast({ message: 'Failed to fetch pending approvals', type: 'error' })
       setApprovalError(error.message || 'Could not load rent approvals.')
       setHistoryLoading(false)
     } finally {
-      setLoadingApprovals(false)
+      if (refreshSeq.current === seq) setLoadingApprovals(false)
     }
   }
 
@@ -87,13 +91,13 @@ export default function RentApprovalQueue({ onPendingCount }) {
     }
     
     try {
-      await approvePayment(payment.id, { actionedBy: { uid: user.uid, name: user.name } })
+      const result = await approvePayment(payment.id)
       showToast({ message: 'Payment approved', type: 'success' })
-      setReceiptPayment({ ...payment, actionedBy: { uid: user.uid, name: user.name }, status: 'approved' })
+      setReceiptPayment({ ...payment, actionedBy: result.actionedBy, approvedAt: result.approvedAt, status: 'approved' })
       refresh()
     } catch (error) {
       console.error("Error approving payment", error)
-      showToast({ message: 'Failed to approve payment', type: 'error' })
+      showToast({ message: error.message || 'Failed to approve payment', type: 'error' })
     }
   }
 
@@ -101,17 +105,17 @@ export default function RentApprovalQueue({ onPendingCount }) {
     if (!collectorName) return showToast({ message: 'Please select a collector', type: 'error' })
     
     try {
-      await approvePayment(collectingId.id, { 
+      const result = await approvePayment(collectingId.id, { 
         neighborCollectedBy: collectorName, 
         actionedBy: { uid: user.uid, name: user.name } 
       })
       showToast({ message: 'Payment approved', type: 'success' })
-      setReceiptPayment({ ...collectingId, neighborCollectedBy: collectorName, actionedBy: { uid: user.uid, name: user.name }, status: 'approved' })
+      setReceiptPayment({ ...collectingId, neighborCollectedBy: result.neighborCollectedBy, actionedBy: result.actionedBy, approvedAt: result.approvedAt, status: 'approved' })
       setCollectingId(null)
       refresh()
     } catch (error) {
       console.error("Error approving payment", error)
-      showToast({ message: 'Failed to approve payment', type: 'error' })
+      showToast({ message: error.message || 'Failed to approve payment', type: 'error' })
     }
   }
 
@@ -128,7 +132,7 @@ export default function RentApprovalQueue({ onPendingCount }) {
       refresh()
     } catch (error) {
       console.error("Error rejecting payment", error)
-      showToast({ message: 'Failed to reject payment', type: 'error' })
+      showToast({ message: error.message || 'Failed to reject payment', type: 'error' })
     }
   }
 
@@ -225,7 +229,8 @@ export default function RentApprovalQueue({ onPendingCount }) {
             const description = <><span><strong>{title(entry)}</strong><small className="rm-record-mobile">{entry.month} · {entry.mode}</small><small className="rm-record-mobile" data-status={status}>{status}</small>{entry.rejectionReason && <small className="block text-ink-soft">{entry.rejectionReason}</small>}</span><span>{entry.month}</span><span>{entry.mode || '—'}</span><span data-status={status}>{status}</span><span><strong>{money(entry.amount)}</strong>{view === 'pending' && <small className="block ov-link">Review →</small>}</span></>
             return view === 'pending' ? <button key={entry.id} type="button" className="rm-record-row" onClick={() => setReviewing(entry.id)}>{description}</button> : <div key={entry.id} className="rm-record-row">{description}</div>
           })}
-          {!records.length && <p className="p-4 text-sm text-ink-soft">{historyLoading ? 'Loading history…' : 'No payments match these filters.'}</p>}
+          {view !== 'pending' && historyError && <p role="alert" className="p-4 text-sm text-red-700">{historyError} <button className="underline" onClick={refresh}>Retry</button></p>}
+          {!records.length && !(view !== 'pending' && historyError) && <p className="p-4 text-sm text-ink-soft">{historyLoading ? 'Loading history…' : 'No payments match these filters.'}</p>}
         </div>
         <p className="text-sm text-ink-soft">Pending submissions are excluded from rent received until approval.</p>
       </>}
@@ -280,3 +285,4 @@ export default function RentApprovalQueue({ onPendingCount }) {
     </div>
   )
 }
+

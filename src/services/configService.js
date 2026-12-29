@@ -1,6 +1,27 @@
-import { authedFetch } from './firebase'
+import { auth, authedFetch } from './firebase'
+import { invalidateCache } from './performanceCache'
 let appConfigCache = null
 let appConfigCacheAt = 0
+let cacheEpoch = 0
+let configUID = null
+let recoveredProperties = []
+
+export function resetConfigCache() {
+  cacheEpoch++
+  configUID = auth.currentUser?.uid || null
+  appConfigCache = null
+  appConfigCacheAt = 0
+  propertyRegistryRecoveryDone = false
+  propertyRegistryRecoveryPromise = null
+  recoveredProperties = []
+  rentReminderRulesCache = null
+  rentReminderRulesCacheAt = 0
+}
+
+function syncConfigScope() {
+  if (configUID !== (auth.currentUser?.uid || null)) resetConfigCache()
+  return cacheEpoch
+}
 const APP_CONFIG_CACHE_MS = 120000
 const DEFAULT_RECEIVERS = ['Deepu', 'Rajavel', 'Siva', 'Hemalathe']
 
@@ -29,6 +50,7 @@ const DEFAULTS = {
 }
 
 export async function getAppConfig() {
+  const epoch = syncConfigScope()
   if (appConfigCache && Date.now() - appConfigCacheAt < APP_CONFIG_CACHE_MS) return { ...appConfigCache, wasteSchedule: appConfigCache.wasteSchedule ? { ...appConfigCache.wasteSchedule } : appConfigCache.wasteSchedule }
   // Every cashReceivers/templates/properties/wasteSchedule lookup in the app
   // funnels through this one function, so a single network hiccup here used
@@ -39,12 +61,16 @@ export async function getAppConfig() {
   // patching six separate .catch() handlers with six different fallbacks.
   try {
     const result = await authedFetch('/api/app-config', {})
-    appConfigCache = result
+    if (epoch !== syncConfigScope()) throw new Error('Account changed while loading settings')
+    const registered = Array.isArray(result.properties) && result.properties.length ? result.properties : [{ id: "default", name: result.apartmentName || "My Apartment", address: result.apartmentAddress || "" }]
+    const missing = recoveredProperties.filter(p => !registered.some(r => String(r.id) === p.id))
+    appConfigCache = missing.length ? { ...result, properties: [...registered, ...missing] } : result
     appConfigCacheAt = Date.now()
-    return result
+    return appConfigCache
   } catch (err) {
     console.warn('appConfig unreachable, using defaults:', err.message)
     // Never replace a previously loaded apartment registry with a default on a transient failure.
+    if (epoch !== syncConfigScope()) throw new Error('Account or access changed while loading settings')
     if (appConfigCache) return { ...appConfigCache }
     appConfigCacheAt = 0
     return { ...DEFAULTS }
@@ -52,11 +78,10 @@ export async function getAppConfig() {
 }
 
 export async function updateAppConfig(fields) {
-  appConfigCache = null
-  appConfigCacheAt = 0
-  propertyRegistryRecoveryDone = false
-  propertyRegistryRecoveryPromise = null
+  resetConfigCache()
+  const epoch = cacheEpoch
   const result = await authedFetch('/api/app-config', { action: 'update', fields })
+  if (epoch !== syncConfigScope()) throw new Error('Account changed while updating settings')
   appConfigCache = result
   appConfigCacheAt = Date.now()
   return result
@@ -94,6 +119,7 @@ export async function getProperties({ recoverLegacy = true } = {}) {
   // Reuse the already-loaded config for two minutes. Property changes call
   // updateAppConfig(), which clears this cache immediately, so freshness is
   // preserved without making every screen pay the network round-trip.
+  const epoch = syncConfigScope()
   const config = await getAppConfig()
   const base = Array.isArray(config.properties) && config.properties.length
     ? config.properties.map(p => ({ ...p, id: String(p.id || 'default') }))
@@ -101,13 +127,14 @@ export async function getProperties({ recoverLegacy = true } = {}) {
 
   // Legacy recovery is expensive because it may inspect owner house data. Run it
   // once per app session unless a property/config change explicitly resets it.
+  if (epoch !== syncConfigScope()) throw new Error('Account or access changed while loading apartments')
   if (!recoverLegacy || propertyRegistryRecoveryDone) return base
   if (propertyRegistryRecoveryPromise) return propertyRegistryRecoveryPromise
-  propertyRegistryRecoveryPromise = (async () => {
+  const recovery = Promise.resolve().then(async () => {
     try {
-      const { auth } = await import('./firebase')
       if (!auth.currentUser) return base
       const result = await authedFetch('/api/owner-houses', {})
+      if (epoch !== syncConfigScope()) throw new Error('Account or access changed while loading apartments')
       const known = new Set(base.map(p => String(p.id || 'default')))
       const recovered = []
       for (const house of (result.houses || [])) {
@@ -120,22 +147,29 @@ export async function getProperties({ recoverLegacy = true } = {}) {
       propertyRegistryRecoveryDone = true
       if (!recovered.length) return base
       const next = [...base, ...recovered]
-      try { await updateAppConfig({ properties: next }) } catch {}
-      propertyRegistryRecoveryDone = true
+      recoveredProperties = recovered
+      appConfigCache = { ...(appConfigCache || config), properties: next }
+      appConfigCacheAt = Date.now()
+      // Discovery is read-only: do not overwrite the apartment registry from a background read.
       return next
     } catch (err) {
-      propertyRegistryRecoveryDone = true
+      if (epoch !== syncConfigScope()) throw err
+      // A transient failure should not disable discovery for the rest of the session.
+      propertyRegistryRecoveryDone = false
       console.warn('Legacy property discovery skipped:', err?.message || err)
       return base
     } finally {
-      propertyRegistryRecoveryPromise = null
+      if (propertyRegistryRecoveryPromise === recovery) propertyRegistryRecoveryPromise = null
     }
-  })()
-  return propertyRegistryRecoveryPromise
+  })
+  propertyRegistryRecoveryPromise = recovery
+  return recovery
 }
 
 export async function addProperty(property) {
+  const uid = auth.currentUser?.uid
   const props = await getProperties()
+  if (auth.currentUser?.uid !== uid) throw new Error('Account changed. Please try again.')
   if (props.some(p => p.id === property.id)) throw new Error('Apartment ID already exists.')
   const next = [...props, { ...property, createdAt: property.createdAt || Date.now() }]
   await updateAppConfig({ properties: next })
@@ -147,7 +181,9 @@ export async function addProperty(property) {
 }
 
 export async function updateProperty(id, fields) {
+  const uid = auth.currentUser?.uid
   const props = await getProperties()
+  if (auth.currentUser?.uid !== uid) throw new Error('Account changed. Please try again.')
   const idx = props.findIndex(p => p.id === id)
   if (idx !== -1) {
     const next = props.map((item, i) => i === idx ? { ...item, ...fields } : item)
@@ -162,6 +198,7 @@ export function getActivePropertyId() {
 }
 
 export function setActivePropertyId(id) {
+  if (getActivePropertyId() !== id) invalidateCache()
   localStorage.setItem('activePropertyId', id)
 }
 
@@ -169,16 +206,21 @@ let rentReminderRulesCache = null
 let rentReminderRulesCacheAt = 0
 
 export async function getRentReminderRules() {
+  const epoch = syncConfigScope()
   if (rentReminderRulesCache && Date.now() - rentReminderRulesCacheAt < 15000) return rentReminderRulesCache
   const rows = await authedFetch('/api/app-config', { action: 'reminder-list' })
+  if (epoch !== syncConfigScope()) throw new Error('Account changed while loading reminders')
   rentReminderRulesCache = Array.isArray(rows) ? rows : []
   rentReminderRulesCacheAt = Date.now()
   return rentReminderRulesCache
 }
 
 export async function updateRentReminderRules(rules) {
+  const epoch = syncConfigScope()
   const rows = await authedFetch('/api/app-config', { action: 'reminder-update', rules })
+  if (epoch !== syncConfigScope()) throw new Error('Account changed while updating reminders')
   rentReminderRulesCache = Array.isArray(rows) ? rows : []
   rentReminderRulesCacheAt = Date.now()
   return rentReminderRulesCache
 }
+

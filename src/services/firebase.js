@@ -62,8 +62,10 @@ export async function getAppCheckHeader() {
 }
 
 export async function authedFetch(path, body) {
-  const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : null
+  const requestUser = auth.currentUser
+  const idToken = requestUser ? await requestUser.getIdToken() : null
   const appCheckHeader = await getAppCheckHeader()
+  if (auth.currentUser?.uid !== requestUser?.uid) throw new Error('Account changed. Please try again.')
   const res = await fetch(path, {
     method: 'POST',
     headers: {
@@ -73,7 +75,10 @@ export async function authedFetch(path, body) {
     },
     body: JSON.stringify(body || {}),
   })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'Request failed')
+  const data = await res.json().catch(() => null)
+  if (auth.currentUser?.uid !== requestUser?.uid) throw new Error('Account changed. Please try again.')
+  if (!res.ok) throw new Error(data?.error || `Request failed (HTTP ${res.status})`)
+  if (data === null || typeof data !== 'object') throw new Error('Unexpected server response. Please retry.')
   return data
 }
+

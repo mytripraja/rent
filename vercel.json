@@ -2,6 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/tenant-utility-bills",
+      "destination": "/api/rental?route=tenant-utility-bills"
+    },
+    {
+      "source": "/api/get-cctv-signed-url",
+      "destination": "/api/media?action=cctv"
+    },
+    {
       "source": "/api/app-config",
       "destination": "/api/rental?route=app-config"
     },

@@ -1,19 +1,14 @@
 import {
   collection,
   addDoc,
-  updateDoc,
   doc,
   getDocs,
-  getDoc,
   query,
   where,
-  orderBy,
 } from 'firebase/firestore'
 import { db, authedFetch } from './firebase'
 import { getActivePropertyId } from './configService'
 import { uploadPrivate } from './cloudinaryService'
-import { createNotification } from './notificationService'
-import { createAccountingJournal } from './enterpriseService'
 import { cachedRequest, invalidateCache } from './performanceCache'
 
 const paymentsRef = collection(db, 'rentPayments')
@@ -44,6 +39,7 @@ export async function submitRentPayment({
   proofFile,
   uploadedByOwner = false,
   recordedBy,
+  returnDetails = false,
 }) {
   let proofUrl = null
   let proofPublicId = null
@@ -57,7 +53,7 @@ export async function submitRentPayment({
 
   const applicationNumber = generateApplicationNumber()
 
-  await addDoc(paymentsRef, {
+  const paymentRef = await addDoc(paymentsRef, {
     houseId,
     tenantId,
     month,
@@ -82,7 +78,8 @@ export async function submitRentPayment({
     actionedBy: null,
   })
 
-  return applicationNumber
+  invalidateRentApprovalCache()
+  return returnDetails ? { applicationNumber, paymentId: paymentRef.id } : applicationNumber
 }
 
 export async function listRentPaymentsForMonth(month) {
@@ -107,20 +104,19 @@ export async function listRentPaymentsForHouses(houseIds = []) {
 
 export async function listPendingApprovals(houseIds = []) {
   const ids = [...new Set((houseIds || []).filter(Boolean))]
-  const cacheKey = `rent-approvals:${getActivePropertyId() || 'default'}:${ids.slice().sort().join(',')}`
+  if (!ids.length) return []
+  const propertyId = getActivePropertyId() || 'default'
+  const cacheKey = `rent-approvals:${propertyId}:${ids.slice().sort().join(',')}`
   return cachedRequest(cacheKey, async () => {
     try {
       const result = await authedFetch('/api/rental?route=pending-rent-approvals', {
-        propertyId: getActivePropertyId() || 'default',
+        propertyId,
         houseIds: ids,
       })
       return (result.payments || []).sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0))
     } catch (serverError) {
       console.warn('Secure rent approval API unavailable; using Firestore fallback:', serverError?.message || serverError)
-      const chunks = []
-      for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30))
-      if (!chunks.length) return []
-      const snapshots = await Promise.all(chunks.map((chunk) => getDocs(query(paymentsRef, where('houseId', 'in', chunk)))))
+      const snapshots = await Promise.all(ids.map(houseId => getDocs(query(paymentsRef, where('houseId', '==', houseId)))))
       const seen = new Map()
       snapshots.forEach((snap) => snap.docs.forEach((d) => {
         const data = d.data()
@@ -144,95 +140,18 @@ export async function listRentHistory(houseId) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0))
 }
 
-export async function approvePayment(paymentId, { neighborCollectedBy, actionedBy } = {}) {
-  const paymentRef = doc(db, 'rentPayments', paymentId)
-  const snap = await getDoc(paymentRef)
-  const paymentData = snap.data()
-  const houseSnap = paymentData?.houseId ? await getDoc(doc(db, 'houses', paymentData.houseId)) : null
-  const houseData = houseSnap?.exists() ? houseSnap.data() : null
-
-  await updateDoc(paymentRef, {
-    status: 'approved',
-    approvedAt: Date.now(),
-    actionedBy: actionedBy || null,
-    ...(neighborCollectedBy ? { neighborCollectedBy } : {}),
-  })
-
-  if (paymentData?.tenantId) {
-    await createNotification({
-      recipientId: paymentData.tenantId,
-      recipientType: 'tenant',
-      type: 'rent_approved',
-      title: 'Rent Approved',
-      message: `Your rent payment for ${paymentData.month} has been approved.`
-    })
-  }
-
-  if (houseData?.propertyId) {
-    await createAccountingJournal({
-      propertyId: houseData.propertyId,
-      createdBy: actionedBy?.uid || null,
-      date: paymentData.month ? `${paymentData.month}-01` : new Date().toISOString().slice(0, 10),
-      description: `Approved rent ${paymentData.month || ''} for ${houseData.internalDoorNumber || paymentData.houseId}`,
-      amount: Number(paymentData.amount || 0),
-      debitAccount: paymentData.mode === 'cash' ? 'Cash / Bank' : 'Cash / Bank',
-      creditAccount: 'Rental Income',
-      category: 'Rent',
-      houseId: paymentData.houseId,
-    }).catch(() => {})
-  }
-
-  // Task 2: Log activity
-  const { logActivity } = await import('./activityLogService')
-  await logActivity({
-    action: 'approved',
-    entityType: 'rent',
-    entityId: paymentId,
-    performedBy: actionedBy?.uid || null,
-    performedByName: actionedBy?.name || 'Owner',
-    details: `Approved rent payment for ${paymentData?.month}`,
-    propertyId: houseData?.propertyId || 'default'
-  })
+export async function approvePayment(paymentId, { neighborCollectedBy } = {}) {
+  const result = await authedFetch('/api/rental?route=rent-decision', { paymentId, decision: 'approved', neighborCollectedBy })
   invalidateRentApprovalCache()
+  invalidateCache('analytics:')
+  return result
 }
 
-export async function rejectPayment(paymentId, reason, actionedBy) {
-  const paymentRef = doc(db, 'rentPayments', paymentId)
-  const snap = await getDoc(paymentRef)
-  const paymentData = snap.data()
-  const houseSnap = paymentData?.houseId ? await getDoc(doc(db, 'houses', paymentData.houseId)) : null
-  const houseData = houseSnap?.exists() ? houseSnap.data() : null
-
-  await updateDoc(paymentRef, {
-    status: 'rejected',
-    rejectionReason: reason,
-    actionedBy: actionedBy || null,
-  })
-
-  if (paymentData?.tenantId) {
-    await createNotification({
-      recipientId: paymentData.tenantId,
-      recipientType: 'tenant',
-      type: 'rent_rejected',
-      title: 'Rent Rejected',
-      message: `Your rent payment for ${paymentData.month} was rejected. Reason: ${reason}`
-    })
-  }
-
-  // Rejected payments must not create rent-income accounting entries.
-
-  // Task 2: Log activity
-  const { logActivity } = await import('./activityLogService')
-  await logActivity({
-    action: 'rejected',
-    entityType: 'rent',
-    entityId: paymentId,
-    performedBy: actionedBy?.uid || null,
-    performedByName: actionedBy?.name || 'Owner',
-    details: `Rejected rent payment for ${paymentData?.month}. Reason: ${reason}`,
-    propertyId: houseData?.propertyId || 'default'
-  })
+export async function rejectPayment(paymentId, reason) {
+  const result = await authedFetch('/api/rental?route=rent-decision', { paymentId, decision: 'rejected', reason })
   invalidateRentApprovalCache()
+  invalidateCache('analytics:')
+  return result
 }
 
 // Given a house + list of already-submitted months, figure out current-month status
@@ -259,10 +178,11 @@ export function currentMonthStr() {
 // don't have an approved payment, stopping at the first approved month found
 // or after 12 months (whichever comes first) — used for the "Rent Pending"
 // tenant list, which shows how many months behind someone is.
-export function countMonthsPending(payments) {
+export function countMonthsPending(payments, startMonth = null) {
   let count = 0
   let month = currentMonthStr()
   for (let i = 0; i < 12; i++) {
+    if (startMonth && month < startMonth) break
     const status = resolveMonthStatus(payments, month)
     if (status === 'approved' || status === 'paid') break
     if (status === 'not_paid') count++
@@ -305,3 +225,4 @@ export function calculateLateFee(rentAmount, dueDate, paymentDate, config) {
   
   return 0
 }
+

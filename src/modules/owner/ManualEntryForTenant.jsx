@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { listHouses } from '../../services/houseService'
-import { currentMonthStr, submitRentPayment, approvePayment, invalidateRentApprovalCache, listPendingApprovals, listRentHistory } from '../../services/rentService'
+import { currentMonthStr, submitRentPayment, approvePayment, listRentHistory } from '../../services/rentService'
 import { getCashReceivers } from '../../services/configService'
 import { useAuth } from '../../context/AuthContext'
 import { loadOwnerRentLedger, summarizeOwnerRent } from '../../services/ownerRentLedger'
@@ -72,7 +72,7 @@ export default function ManualEntryForTenant() {
     inFlight.current = true
     setSaving(true)
     try {
-      const applicationNumber = await submitRentPayment({
+      const { applicationNumber, paymentId } = await submitRentPayment({
         houseId: form.houseId,
         tenantId: selectedHouse.currentTenantId,
         month: form.month,
@@ -84,10 +84,10 @@ export default function ManualEntryForTenant() {
         notes: form.notes.trim(),
         proofFile: form.mode === 'cash' ? null : proofFile,
         uploadedByOwner: true,
+        returnDetails: true,
         recordedBy: { uid: user.uid, name: user.name },
       })
-      invalidateRentApprovalCache()
-      setDone({ applicationNumber, submittedAt: Date.now() })
+      setDone({ applicationNumber, paymentId, submittedAt: Date.now() })
       setReviewing(false)
       showToast({ message: "Entry submitted successfully", type: "success" })
     } catch (err) {
@@ -98,33 +98,19 @@ export default function ManualEntryForTenant() {
     }
   }
 
-  async function approveNow(applicationNumber) {
+  async function approveNow(paymentId) {
     if (inFlight.current) return
     inFlight.current = true
     setSaving(true)
     try {
-      // Owner just entered this themself on the tenant's behalf, so approving
-      // immediately (rather than going through the approval queue) is expected.
-      let match = null
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const pending = await listPendingApprovals(houses.map((h) => h.id))
-        match = pending.find((p) => p.applicationNumber === applicationNumber)
-        if (match) break
-        await new Promise(resolve => setTimeout(resolve, 1000))
-      }
-      
-      if (match) {
-        await approvePayment(match.id, { actionedBy: { uid: user.uid, name: user.name } })
-        showToast({ message: "Approved successfully", type: "success" })
-      } else {
-        showToast({ message: "Payment found but took too long to appear in pending list. Please approve from the dashboard later.", type: "warning" })
-      }
+      await approvePayment(paymentId)
+      showToast({ message: "Approved successfully", type: "success" })
       setDone(null)
       const defaultReceiver = cashReceivers.length > 0 ? cashReceivers[0] : ''
       setForm({ houseId: '', month: currentMonth, amount: '', dateSent: '', mode: 'cash', cashReceivedBy: defaultReceiver, paidBy: '', notes: '' })
     } catch (err) {
       console.error(err)
-      showToast({ message: "Failed to approve payment", type: "error" })
+      showToast({ message: err.message || "Failed to approve payment", type: "error" })
     } finally { inFlight.current = false; setSaving(false) }
   }
 
@@ -135,7 +121,7 @@ export default function ManualEntryForTenant() {
         <p className="text-xl font-bold tracking-wide text-brand">{done.applicationNumber}</p>
         <p className="text-xs text-ink-soft">Submitted on {new Date(done.submittedAt).toLocaleString('en-IN')} · Save this number to track the entry.</p>
         <p className="text-xs text-ink-soft">It'll show on the tenant's page as "Uploaded by Owner" once approved.</p>
-        <button disabled={saving} onClick={() => approveNow(done.applicationNumber)} className="w-full bg-green-600 text-white py-2 rounded-lg text-sm font-medium">
+        <button disabled={saving} onClick={() => approveNow(done.paymentId)} className="w-full bg-green-600 text-white py-2 rounded-lg text-sm font-medium">
           Approve immediately
         </button>
         <button disabled={saving} onClick={() => setDone(null)} className="w-full bg-paper text-ink-soft py-2 rounded-lg text-sm font-medium">
@@ -216,3 +202,4 @@ export default function ManualEntryForTenant() {
     </div>
   </div>
 }
+

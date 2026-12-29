@@ -43,7 +43,8 @@ export default function TenantsList({ onSelectHouse }) {
       const pendingList = []
       const paymentsList = await Promise.all(occupied.map((h) => listRentHistory(h.id)))
       occupied.forEach((h, index) => {
-        const monthsPending = countMonthsPending(paymentsList[index])
+        const startMonth = [h.rentTrackingStartMonth, typeof h.moveInDate === 'string' ? h.moveInDate.slice(0, 7) : null].filter(Boolean).sort().at(-1)
+        const monthsPending = countMonthsPending(paymentsList[index], startMonth)
         if (monthsPending > 0) pendingList.push({ ...h, monthsPending })
       })
       setPending(pendingList)
@@ -150,3 +151,4 @@ export default function TenantsList({ onSelectHouse }) {
     </div>
   )
 }
+
