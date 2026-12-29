@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { submitRentPayment } from '../../services/rentService'
+import { submitRentPayment, currentMonthStr } from '../../services/rentService'
 import { getCashReceivers, getAppConfig } from '../../services/configService'
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../shared/ui/Toast'
@@ -10,7 +10,7 @@ export default function RentSubmission({ onSubmitted }) {
   const { user } = useAuth()
   const { showToast } = useToast()
   
-  const currentMonth = new Date().toISOString().slice(0, 7)
+  const currentMonth = currentMonthStr()
   const [form, setForm] = useState({
     month: currentMonth,
     amount: '',
@@ -165,3 +165,4 @@ export default function RentSubmission({ onSubmitted }) {
     </form>
   )
 }
+

@@ -1,5 +1,8 @@
 import publicNotice from '../lib/publicNotice.js'
 import appConfigHandler from '../lib/appConfigHandler.js'
+import tenantUtilityBills from '../lib/tenantUtilityBillsHandler.js'
+import { decideRentPayment } from '../lib/rentDecision.js'
+import { ownerCanAccessProperty } from '../lib/firebaseAdmin.js'
 import { db, requireOwnerLevel } from '../lib/firebaseAdmin.js'
 import crypto from 'node:crypto'
 
@@ -179,7 +182,11 @@ async function correctRentPayment(req, res) {
   // Legacy rent journals do not store paymentId. Do not guess which journal
   // belongs to this payment when multiple or incomplete matches exist.
   const journalSnap = await db.collection('accountingTransactions').where('houseId','==',houseId).get()
-  const original = journalSnap.docs.map(d=>({id:d.id,...d.data()})).filter(x =>
+  const propertyJournals = journalSnap.docs.map(d=>({id:d.id,...d.data()}))
+    .filter(x => String(x.propertyId || 'default') === propertyId && x.category === 'Rent')
+  const linked = propertyJournals.filter(x => x.rentPaymentId === paymentId && !x.reversesTransactionId)
+  const original = linked.length ? linked : propertyJournals.filter(x =>
+    !x.rentPaymentId && !x.correctionPaymentId &&
     String(x.description||'') === `Approved rent ${payment.month || ''} for ${house.internalDoorNumber || houseId}` &&
     Number(x.amount||0) === Number(payment.amount||0)
   )
@@ -189,6 +196,7 @@ async function correctRentPayment(req, res) {
   const expectedAmount = Number(payment.amount || 0)
   const validPair = original.length === 2 && debitLines.length === 1 && creditLines.length === 1 &&
     debitLines[0].account === 'Cash / Bank' && creditLines[0].account === 'Rental Income' &&
+    original.every(line => Number(line.amount) === expectedAmount) &&
     Number(debitLines[0].debit) === expectedAmount && Number(creditLines[0].credit) === expectedAmount &&
     journalIds.size === 1 && !journalIds.has('')
   if (!validPair) return res.status(409).json({ error:'The original rent journal is incomplete or unbalanced. No correction was made; review the accounting entries first.' })
@@ -207,15 +215,26 @@ async function correctRentPayment(req, res) {
   // lines are revalidated inside the transaction to prevent duplicate or stale
   // corrections from producing partial accounting changes.
   await db.runTransaction(async tx => {
-    const currentPaymentSnap = await tx.get(paymentRef)
+    const [currentPaymentSnap, currentHouseSnap, currentProfileSnap] = await Promise.all([
+      tx.get(paymentRef), tx.get(houseSnap.ref), tx.get(profileSnap.ref)
+    ])
+    const currentHouse = currentHouseSnap.data() || {}
+    const currentProfile = currentProfileSnap.data() || {}
+    if (!currentHouseSnap.exists || String(currentHouse.propertyId || 'default') !== propertyId ||
+        !ownerCanAccessProperty(currentProfile, propertyId) || currentProfile.sensitiveKeyHash !== profile.sensitiveKeyHash ||
+        currentProfile.sensitiveKeySalt !== profile.sensitiveKeySalt) {
+      throw Object.assign(new Error('Property access or authorization changed. Reload and try again.'), { statusCode:403 })
+    }
     const sourceSnaps = await Promise.all(original.map(line => tx.get(db.collection('accountingTransactions').doc(line.id))))
     if (!currentPaymentSnap.exists) throw Object.assign(new Error('Payment not found.'), { statusCode:404 })
     const currentPayment = currentPaymentSnap.data() || {}
-    if (currentPayment.status !== 'approved') throw Object.assign(new Error('This payment has already changed or was corrected. Refresh and review its current status.'), { statusCode:409 })
+    if (currentPayment.status !== 'approved' || String(currentPayment.houseId || '') !== houseId || currentPayment.month !== payment.month || Number(currentPayment.amount) !== expectedAmount) throw Object.assign(new Error('This payment has already changed or was corrected. Refresh and review its current status.'), { statusCode:409 })
     for (let i=0;i<sourceSnaps.length;i++) {
       const source = sourceSnaps[i].data() || {}
       const expectedLine = original[i]
-      if (!sourceSnaps[i].exists || String(source.description||'') !== `Approved rent ${currentPayment.month || ''} for ${house.internalDoorNumber || houseId}` ||
+      if (!sourceSnaps[i].exists || String(source.description||'') !== String(expectedLine.description||'') ||
+        String(source.houseId||'') !== houseId || String(source.propertyId||'default') !== propertyId ||
+        source.rentPaymentId !== expectedLine.rentPaymentId || source.category !== expectedLine.category ||
         Number(source.amount||0) !== Number(currentPayment.amount||0) || source.journalId !== expectedLine.journalId ||
         source.account !== expectedLine.account || Number(source.debit||0) !== Number(expectedLine.debit||0) ||
         Number(source.credit||0) !== Number(expectedLine.credit||0)) {
@@ -264,6 +283,13 @@ export default async function handler(req, res) {
       const { default: messagingHandler } = await import('../lib/messagingHandler.js')
       return await messagingHandler(req, res)
     }
+    if (route === 'tenant-utility-bills') return await tenantUtilityBills(req, res)
+    if (route === 'rent-decision' && req.method === 'POST') {
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0')
+      const decoded = await requireOwnerLevel(req)
+      const result = await decideRentPayment({ db, uid: decoded.uid, input: req.body || {}, ownerCanAccessProperty })
+      return res.status(200).json(result)
+    }
     if (route === 'app-config' && req.method === 'POST') return await appConfigHandler(req, res)
     if (route === 'public-notice' && req.method === 'GET') return await publicNotice(req, res)
     if (route === 'owner-houses' && req.method === 'POST') return await ownerHouses(req, res)
@@ -277,3 +303,4 @@ export default async function handler(req, res) {
     return res.status(err.statusCode || 500).json({ error: err.message || 'Request failed' })
   }
 }
+

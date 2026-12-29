@@ -17,14 +17,8 @@ import { auth, db, authedFetch, getAppCheckHeader } from './firebase'
 // users/{uid} => { role: 'owner' | 'tenant', houseId?: string, name, email }
 
 export function watchAuthState(callback) {
-  return onAuthStateChanged(auth, async (firebaseUser) => {
-    if (!firebaseUser) {
-      callback(null)
-      return
-    }
-    const profile = await getUserProfile(firebaseUser.uid).catch(() => null)
-    if (auth.currentUser?.uid !== firebaseUser.uid) return
-    callback({ uid: firebaseUser.uid, email: firebaseUser.email, ...profile })
+  return onAuthStateChanged(auth, firebaseUser => {
+    callback(firebaseUser ? { uid: firebaseUser.uid, email: firebaseUser.email } : null)
   })
 }
 
@@ -286,3 +280,4 @@ export async function sensitiveKeyAction(action, payload = {}) {
 export async function correctRentPaymentSecure({ paymentId, criticalKey, reason, replacementAmount }) {
   return authedFetch('/api/rental?route=correct-rent-payment', { paymentId, criticalKey, reason, replacementAmount })
 }
+

@@ -3,7 +3,7 @@
   "appName": "Rental Manager",
   "webDir": "dist",
   "server": {
-    "url": "https://REPLACE-WITH-YOUR-VERCEL-DOMAIN.vercel.app",
+    "url": "https://rent.deepusiva.com",
     "androidScheme": "https",
     "cleartext": false
   }
