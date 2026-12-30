@@ -1,5 +1,5 @@
 # Vercel Hobby allows up to 12 bundled Serverless Functions per deployment.
-# Keep the public API surface at 11 functions by consolidating owner-account
+# Keep the public API surface at 12 functions by consolidating owner-account
 # actions and media URL actions behind two routers.
 api/*
 !api/owner.js
@@ -15,3 +15,4 @@ api/*
 !api/tenant-rent-status.js
 
 !api/public-bill.js
+

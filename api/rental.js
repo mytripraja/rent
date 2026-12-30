@@ -277,8 +277,17 @@ async function correctRentPayment(req, res) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0')
   try {
     const route = String(req.query?.route || '')
+    // Liveness check deliberately performs no database query and returns no
+    // version, property, user, credential or configuration details.
+    if (route === 'health') {
+      if (req.method === 'GET') return res.status(200).json({ status: 'ok' })
+      if (req.method === 'HEAD') return res.status(200).end()
+      res.setHeader('Allow', 'GET, HEAD')
+      return res.status(405).json({ error: 'Method not allowed' })
+    }
     if (route === 'messaging' && req.method === 'POST') {
       const { default: messagingHandler } = await import('../lib/messagingHandler.js')
       return await messagingHandler(req, res)
@@ -300,7 +309,13 @@ export default async function handler(req, res) {
     if (route === 'link-notices' && req.method === 'POST') return await linkNotices(req, res)
     return res.status(404).json({ error: 'Route not found' })
   } catch (err) {
-    return res.status(err.statusCode || 500).json({ error: err.message || 'Request failed' })
+    const status = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode <= 599 ? err.statusCode : 500
+    if (status === 429 && err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter))
+    if (status >= 500) {
+      console.error('Rental API failure', { code: typeof err?.code === 'string' ? err.code : 'internal', status })
+      return res.status(status).json({ error: 'Service temporarily unavailable. Please try again.' })
+    }
+    return res.status(status).json({ error: err.message || 'Request failed' })
   }
 }
 
