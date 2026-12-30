@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/health",
+      "destination": "/api/rental?route=health"
+    },
+    {
       "source": "/api/tenant-utility-bills",
       "destination": "/api/rental?route=tenant-utility-bills"
     },
