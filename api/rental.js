@@ -2,6 +2,7 @@ import publicNotice from '../lib/publicNotice.js'
 import appConfigHandler from '../lib/appConfigHandler.js'
 import tenantUtilityBills from '../lib/tenantUtilityBillsHandler.js'
 import { decideRentPayment } from '../lib/rentDecision.js'
+import { loadPendingRentApprovals } from '../lib/pendingRentPayments.js'
 import { ownerCanAccessProperty } from '../lib/firebaseAdmin.js'
 import { db, requireOwnerLevel } from '../lib/firebaseAdmin.js'
 import crypto from 'node:crypto'
@@ -32,39 +33,10 @@ async function pendingRentApprovals(req, res) {
   const decoded = await requireOwnerLevel(req)
   const profileSnap = await db.collection('users').doc(decoded.uid).get()
   const profile = profileSnap.data() || {}
-  const { isAdmin, unrestricted, allowed } = ownerScope(profile)
   const propertyId = String(req.body?.propertyId || 'default')
-  const requestedHouseIds = new Set(Array.isArray(req.body?.houseIds) ? req.body.houseIds.map(String) : [])
-
-  // Scope to accessible houses first, then query payments only for those
-  // houses. This avoids scanning the entire rentPayments collection for every
-  // apartment approval screen and does not require a composite index.
-  const houseSnap = await db.collection('houses').get()
-  const houses = houseSnap.docs
-    .map(d => ({ id:d.id, ...d.data(), propertyId:String(d.data()?.propertyId || 'default') }))
-    .filter(h => (isAdmin || unrestricted || allowed.has(h.propertyId)) && h.propertyId === propertyId)
-    .filter(h => !requestedHouseIds.size || requestedHouseIds.has(h.id))
-  const houseMap = new Map(houses.map(h => [h.id, h]))
-  const houseIds = houses.map(h => h.id)
-  const chunks = []
-  for (let i = 0; i < houseIds.length; i += 30) chunks.push(houseIds.slice(i, i + 30))
-  const paymentSnaps = await Promise.all(chunks.map(ids =>
-    db.collection('rentPayments').where('houseId', 'in', ids).get()
-  ))
-  const seen = new Map()
-  paymentSnaps.forEach(snap => snap.docs.forEach(d => {
-    const p = d.data() || {}
-    if (p.status === 'waiting_approval' && houseMap.has(String(p.houseId || ''))) {
-      const h = houseMap.get(String(p.houseId))
-      seen.set(d.id, {
-        id:d.id, ...p,
-        _house:{ id:h.id, internalDoorNumber:h.internalDoorNumber || null,
-          tenantName:h.tenantName || null, tenantPhone:h.tenantPhone || null,
-          rentAmount:Number(h.rentAmount || 0), propertyId:h.propertyId }
-      })
-    }
-  }))
-  const payments = [...seen.values()].sort((a,b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0))
+  const payments = await loadPendingRentApprovals({
+    db, profile, propertyId, requestedHouseIds: req.body?.houseIds, ownerCanAccessProperty,
+  })
   return res.status(200).json({ payments })
 }
 

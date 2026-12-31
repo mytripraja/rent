@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { listPendingApprovals, approvePayment, rejectPayment, currentMonthStr } from '../../services/rentService'
 
-import { useAuth } from '../../context/AuthContext'
 import ConfirmDialog from '../shared/ui/ConfirmDialog'
 import { useToast } from '../shared/ui/Toast'
 import RentReceipt from '../shared/RentReceipt'
@@ -12,7 +11,6 @@ import { getPaymentProofUrl } from '../../services/cloudinaryService'
 import { listHouses } from '../../services/houseService'
 
 export default function RentApprovalQueue({ onPendingCount }) {
-  const { user } = useAuth()
   const { state } = useLocation()
   const [proofUrls, setProofUrls] = useState({})
   const [pending, setPending] = useState([])
@@ -38,12 +36,16 @@ export default function RentApprovalQueue({ onPendingCount }) {
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
   const refreshSeq = useRef(0)
+  const decisionLock = useRef(false)
+  const decidedPayments = useRef(new Map())
   const [historyMonth, setHistoryMonth] = useState(state?.month || currentMonthStr())
 
   useEffect(() => { refresh(); return () => { refreshSeq.current++ } }, [])
 
   async function refresh() {
+    if (decisionLock.current) return
     const seq = ++refreshSeq.current
+    decidedPayments.current.clear()
     setLoadingApprovals(true)
     setApprovalError('')
     try {
@@ -67,6 +69,9 @@ export default function RentApprovalQueue({ onPendingCount }) {
       setHistoryRows([])
       loadOwnerRentLedger(houseList).then(rows => {
         if (refreshSeq.current !== seq) return
+        // A decision may finish while this background history read is still
+        // in flight; do not revive a pending record from the older snapshot.
+        rows = rows.map(h => ({ ...h, payments: h.payments.map(p => decidedPayments.current.get(p.id) || p) }))
         setLedger(rows)
         setHistoryRows(rows.flatMap(h => h.payments.map(p => ({ ...p, _house: h }))).sort((a,b) => Number(b.submittedAt || b.approvedAt || 0) - Number(a.submittedAt || a.approvedAt || 0)))
       }).catch(() => { if (refreshSeq.current === seq) setHistoryError('Could not load payment history. Retry to refresh.') })
@@ -83,56 +88,62 @@ export default function RentApprovalQueue({ onPendingCount }) {
     }
   }
 
+  // Do not reload all houses, their tenancy histories and their payments after
+  // every action. Change the visible data only after the transaction succeeds.
+  function reflectDecision(payment, result, rejectionReason = null) {
+    const decided = { ...payment, status: result.status, actionedBy: result.actionedBy || null,
+      approvedAt: result.approvedAt || null, neighborCollectedBy: result.neighborCollectedBy || null,
+      rejectionReason: result.alreadyDecided ? (result.rejectionReason || null) : rejectionReason }
+    decidedPayments.current.set(payment.id, decided)
+    const remaining = pending.filter(row => row.id !== payment.id)
+    setPending(remaining)
+    onPendingCount?.(remaining.filter(row => row.month === currentMonthStr()).length)
+    setLedger(rows => rows?.map(h => ({ ...h, payments: h.payments.map(p => p.id === payment.id ? decided : p) })) || null)
+    setHistoryRows(rows => rows.map(p => p.id === payment.id ? { ...p, ...decided } : p))
+    setReviewing(null); setProofError('')
+    setProofUrls(urls => { const next = {...urls}; delete next[payment.id]; return next })
+    if (result.status === 'approved') setReceiptPayment(decided)
+  }
+
+  async function decide(payment, decision, extra = {}) {
+    if (!payment || decisionLock.current) return false
+    decisionLock.current = true
+    setActing(true)
+    const seq = refreshSeq.current
+    try {
+      const result = decision === 'approved'
+        ? await approvePayment(payment.id, extra)
+        : await rejectPayment(payment.id, extra.reason)
+      if (refreshSeq.current !== seq) return false
+      reflectDecision(payment, result, extra.reason)
+      showToast({ message: decision === 'approved' ? 'Payment approved' : 'Payment rejected', type: 'success' })
+      return true
+    } catch (error) {
+      if (refreshSeq.current === seq) showToast({ message: error.message || 'Payment decision failed. Please retry.', type: 'error' })
+      return false
+    } finally {
+      decisionLock.current = false
+      if (refreshSeq.current === seq) setActing(false)
+    }
+  }
+
   async function handleApprove(payment) {
     if (payment.mode === 'neighbor') {
-      setCollectingId(payment)
-      setCollectorName('')
+      setCollectingId(payment); setCollectorName(''); setConfirming(null)
       return
     }
-    
-    try {
-      const result = await approvePayment(payment.id)
-      showToast({ message: 'Payment approved', type: 'success' })
-      setReceiptPayment({ ...payment, actionedBy: result.actionedBy, approvedAt: result.approvedAt, status: 'approved' })
-      refresh()
-    } catch (error) {
-      console.error("Error approving payment", error)
-      showToast({ message: error.message || 'Failed to approve payment', type: 'error' })
-    }
+    if (await decide(payment, 'approved')) setConfirming(null)
   }
 
   async function confirmNeighborCollection() {
     if (!collectorName) return showToast({ message: 'Please select a collector', type: 'error' })
-    
-    try {
-      const result = await approvePayment(collectingId.id, { 
-        neighborCollectedBy: collectorName, 
-        actionedBy: { uid: user.uid, name: user.name } 
-      })
-      showToast({ message: 'Payment approved', type: 'success' })
-      setReceiptPayment({ ...collectingId, neighborCollectedBy: result.neighborCollectedBy, actionedBy: result.actionedBy, approvedAt: result.approvedAt, status: 'approved' })
-      setCollectingId(null)
-      refresh()
-    } catch (error) {
-      console.error("Error approving payment", error)
-      showToast({ message: error.message || 'Failed to approve payment', type: 'error' })
-    }
+    if (await decide(collectingId, 'approved', { neighborCollectedBy: collectorName })) setCollectingId(null)
   }
 
   async function handleReject() {
-    if (!reason.trim()) {
-      showToast({ message: 'Please enter a reason', type: 'error' })
-      return
-    }
-    try {
-      await rejectPayment(rejectingId, reason, { uid: user.uid, name: user.name })
-      showToast({ message: 'Payment rejected', type: 'success' })
-      setRejectingId(null)
-      setReason('')
-      refresh()
-    } catch (error) {
-      console.error("Error rejecting payment", error)
-      showToast({ message: error.message || 'Failed to reject payment', type: 'error' })
+    if (!reason.trim()) return showToast({ message: 'Please enter a reason', type: 'error' })
+    if (await decide(pending.find(row => row.id === rejectingId), 'rejected', { reason: reason.trim() })) {
+      setRejectingId(null); setReason('')
     }
   }
 
@@ -149,8 +160,10 @@ export default function RentApprovalQueue({ onPendingCount }) {
   }
 
   const money = amount => '₹' + Number(amount || 0).toLocaleString('en-IN')
-  const monthLabel = new Date(historyMonth + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-  const rent = ledger ? summarizeOwnerRent(ledger, historyMonth) : null
+  const reviewingPayment = pending.find(entry => entry.id === reviewing)
+  const reviewedMonth = reviewingPayment?.month || historyMonth
+  const monthLabel = new Date(reviewedMonth + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+  const rent = ledger ? summarizeOwnerRent(ledger, reviewedMonth) : null
   const monthQueue = pending.filter(payment => payment.month === historyMonth)
   const pendingAmount = monthQueue.reduce((total, payment) => total + (Number(payment.amount) || 0), 0)
   const records = (view === 'pending' ? monthQueue : historyRows.filter(payment => payment.month === historyMonth && (view === 'history' || payment.status === view)))
@@ -159,18 +172,19 @@ export default function RentApprovalQueue({ onPendingCount }) {
       return [house?.internalDoorNumber, house?.tenantName, payment.month, payment.applicationNumber, payment.id]
         .some(value => String(value || '').toLowerCase().includes(search.trim().toLowerCase()))
     })
-  const payment = pending.find(entry => entry.id === reviewing)
+  const payment = reviewingPayment
   const house = houseMap[payment?.houseId]
   const unitRent = rent?.rows.find(row => row.id === payment?.houseId)
   const proof = payment && (proofUrls[payment.id] || payment.proofUrl)
   const title = entry => {
     const unit = houseMap[entry.houseId]
-    return (unit?.internalDoorNumber || entry.houseId) + ' · ' + (unit?.tenantName || 'Tenant')
+    return (unit?.internalDoorNumber || entry.houseId) + ' · ' + (entry.paidBy || (entry.tenantId && entry.tenantId === unit?.currentTenantId ? unit.tenantName : null) || (!entry.uploadedByOwner ? entry.recordedBy?.name : null) || 'House payment')
   }
 
   return (
     <div className="space-y-4">
       <header>
+        {!payment && <button type="button" className="rm-secondary-button float-right" disabled={acting} onClick={refresh}>Refresh</button>}
         {payment && <button className="ov-link" onClick={() => { setReviewing(null); setProofError('') }}>← Rent approvals</button>}
         <h1 className="rm-workspace-heading">{payment ? 'Review rent payment' : 'Rent approvals'}</h1>
         <p className="rm-workspace-subtitle">{payment ? title(payment) + ' · ' + monthLabel : 'Owner only · ' + monthLabel}</p>
@@ -201,12 +215,12 @@ export default function RentApprovalQueue({ onPendingCount }) {
             <h2 className="font-semibold">{house?.internalDoorNumber || 'House'} · Rent context</h2>
             {unitRent ? <dl className="space-y-2 text-sm">
               {[['Monthly rent', unitRent.expected], ['Received this month', unitRent.collected], ['Outstanding', unitRent.outstanding]].map(([label, value]) => <div key={label} className="flex justify-between gap-2 border-b border-[var(--rm-border)] pb-2"><dt className="text-ink-soft">{label}</dt><dd className="font-semibold">{money(value)}</dd></div>)}
-            </dl> : <p className="text-sm text-ink-soft">Rent totals are unavailable.</p>}
+            </dl> : <p className="text-sm text-ink-soft">{historyLoading ? 'Loading rent totals…' : 'Rent totals are unavailable.'}</p>}
           </section>
           <section className="rm-workspace-card space-y-2">
             <h2 className="font-semibold">Review decision</h2>
-            <button className="ov-primary w-full" onClick={() => setConfirming(payment)}>Approve {money(payment.amount)} →</button>
-            <button className="ov-outline w-full" onClick={() => setRejectingId(payment.id)}>Reject with reason</button>
+            <button disabled={acting} className="ov-primary w-full" onClick={() => setConfirming(payment)}>Approve {money(payment.amount)} →</button>
+            <button disabled={acting} className="ov-outline w-full" onClick={() => setRejectingId(payment.id)}>Reject with reason</button>
           </section>
         </div>
       </div> : <>
@@ -226,7 +240,7 @@ export default function RentApprovalQueue({ onPendingCount }) {
           <div className="rm-record-row rm-record-heading"><span>House / tenant</span><span>Period</span><span>Method</span><span>Status</span><span>Amount</span></div>
           {records.map(entry => {
             const status = entry.status === 'waiting_approval' ? 'Pending Approval' : entry.status === 'approved' ? 'Approved' : entry.status === 'rejected' ? 'Rejected' : entry.status
-            const description = <><span><strong>{title(entry)}</strong><small className="rm-record-mobile">{entry.month} · {entry.mode}</small><small className="rm-record-mobile" data-status={status}>{status}</small>{entry.rejectionReason && <small className="block text-ink-soft">{entry.rejectionReason}</small>}</span><span>{entry.month}</span><span>{entry.mode || '—'}</span><span data-status={status}>{status}</span><span><strong>{money(entry.amount)}</strong>{view === 'pending' && <small className="block ov-link">Review →</small>}</span></>
+            const description = <><span><strong>{title(entry)}</strong><small className="rm-record-mobile">{entry.month} · {entry.mode}</small><small className="rm-record-mobile" data-status={status}>{status}</small>{entry.rejectionReason && <small className="block text-ink-soft">{entry.rejectionReason}</small>}</span><span>{entry.month}</span><span>{entry.mode || '—'}</span><span data-status={status}>{status}</span><span><strong>{money(entry.amount)}</strong>{view === 'pending' && <small className="block ov-link">Review →</small>}{view !== 'pending' && entry.status === 'approved' && <button type="button" className="block ov-link text-xs mt-1" onClick={()=>setReceiptPayment(entry)}>View receipt</button>}</span></>
             return view === 'pending' ? <button key={entry.id} type="button" className="rm-record-row" onClick={() => setReviewing(entry.id)}>{description}</button> : <div key={entry.id} className="rm-record-row">{description}</div>
           })}
           {view !== 'pending' && historyError && <p role="alert" className="p-4 text-sm text-red-700">{historyError} <button className="underline" onClick={refresh}>Retry</button></p>}
@@ -236,11 +250,8 @@ export default function RentApprovalQueue({ onPendingCount }) {
       </>}
       <ConfirmDialog open={!!confirming} onClose={() => setConfirming(null)}
         title="Confirm payment approval" message={confirming ? 'Confirm that you received ' + money(confirming.amount) + ' for ' + title(confirming) + '.' : ''}
-        confirmText="Approve payment" onConfirm={async () => {
-          if (!confirming || acting) return
-          setActing(true)
-          try { await handleApprove(confirming); setConfirming(null) } finally { setActing(false) }
-        }} />
+        confirmText="Approve payment" busy={acting} closeOnConfirm={false}
+        onConfirm={() => confirming && handleApprove(confirming)} />
 
       {rejectingId && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
@@ -248,8 +259,8 @@ export default function RentApprovalQueue({ onPendingCount }) {
             <h3 className="font-semibold text-ink">Reason for rejection</h3>
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" rows={3} />
             <div className="flex gap-2">
-              <button onClick={handleReject} className="flex-1 bg-red-600 text-white py-2 rounded-lg text-sm font-medium">Reject</button>
-              <button onClick={() => setRejectingId(null)} className="flex-1 bg-paper border border-brass/30 text-ink-soft py-2 rounded-lg text-sm font-medium">Cancel</button>
+              <button disabled={acting} onClick={handleReject} className="flex-1 bg-red-600 text-white py-2 rounded-lg text-sm font-medium">{acting ? 'Rejecting…' : 'Reject'}</button>
+              <button disabled={acting} onClick={() => setRejectingId(null)} className="flex-1 bg-paper border border-brass/30 text-ink-soft py-2 rounded-lg text-sm font-medium">Cancel</button>
             </div>
           </div>
         </div>
@@ -261,7 +272,7 @@ export default function RentApprovalQueue({ onPendingCount }) {
         onConfirm={confirmNeighborCollection}
         title="Neighbor Collection"
         message="Who actually collected this from the neighbor?"
-        confirmText="Approve"
+        confirmText="Approve" busy={acting} closeOnConfirm={false}
       >
         <select
           value={collectorName}
@@ -278,7 +289,7 @@ export default function RentApprovalQueue({ onPendingCount }) {
       {receiptPayment && (
         <RentReceipt 
           payment={receiptPayment} 
-          house={houseMap[receiptPayment.houseId]} 
+          house={houseMap[receiptPayment.houseId] || receiptPayment._house} 
           onClose={() => setReceiptPayment(null)} 
         />
       )}
