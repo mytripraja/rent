@@ -66,3 +66,13 @@ test('incorrect and oversized bearer tokens are authentication failures, not an 
     assert.doesNotMatch(result.body.error, /not-a-jwt|private_key|Firebase Admin/)
   }
 })
+
+test('pending approval route declares POST, rejects GET with 405, and requires authentication on POST', async () => {
+  const invalid = await call(rental, 'GET', { route: 'pending-rent-approvals' })
+  assert.equal(invalid.status, 405)
+  assert.equal(invalid.headers.allow, 'POST')
+  assert.deepEqual(invalid.body, {error:'Method not allowed'})
+  const unauthenticated = await call(rental, 'POST', { route: 'pending-rent-approvals' })
+  assert.equal(unauthenticated.status, 401)
+  assert.match(unauthenticated.headers['cache-control'], /no-store/)
+})

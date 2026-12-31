@@ -275,7 +275,13 @@ export default async function handler(req, res) {
     if (route === 'public-notice' && req.method === 'GET') return await publicNotice(req, res)
     if (route === 'owner-houses' && req.method === 'POST') return await ownerHouses(req, res)
     if (route === 'owner-documents' && req.method === 'POST') return await ownerDocuments(req, res)
-    if (route === 'pending-rent-approvals' && req.method === 'POST') return await pendingRentApprovals(req, res)
+    if (route === 'pending-rent-approvals') {
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST')
+        return res.status(405).json({ error: 'Method not allowed' })
+      }
+      return await pendingRentApprovals(req, res)
+    }
     if (route === 'sensitive-key' && req.method === 'POST') return await sensitiveKey(req, res)
     if (route === 'correct-rent-payment' && req.method === 'POST') return await correctRentPayment(req, res)
     if (route === 'link-notices' && req.method === 'POST') return await linkNotices(req, res)
