@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getTenantHouseProfile } from '../../services/houseService'
-import { getTenantRentStatus, listRentHistory, currentMonthStr } from '../../services/rentService'
+import { getTenantRentStatus, currentMonthStr } from '../../services/rentService'
 import { useAuth } from '../../context/AuthContext'
 import ApprovalStatusBadge from '../shared/ApprovalStatusBadge'
 
@@ -10,50 +9,47 @@ export default function TenantRentHero({ onPayNow, onHistory, canSubmit = true, 
   const { user } = useAuth()
   const [result, setResult] = useState(null)
   const month = currentMonthStr()
+  const accountKey = user?.uid + ':' + user?.houseId + ':' + month + ':' + showDetails
 
   useEffect(() => {
     if (!user?.houseId) return
     let active = true
-    Promise.allSettled([
-      showDetails ? getTenantHouseProfile() : null,
-      getTenantRentStatus(month),
-      showDetails ? listRentHistory(user.houseId) : null,
-    ]).then(([profile, status, history]) => {
-      if (active) setResult({ house: profile.value, status: status.value?.status, history: history.value })
+    setResult(null)
+    getTenantRentStatus(month).then(data => {
+      if (active) setResult({ ...data, accountKey })
+    }).catch(() => {
+      if (active) setResult({ accountKey })
     })
     return () => { active = false }
-  }, [user?.houseId, month, showDetails])
+  }, [accountKey, user?.houseId, month])
 
+  const data = result?.accountKey === accountKey ? result : null
   const monthLabel = new Date(month + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-  const payments = result?.history?.filter(payment => payment.month === month && payment.status === 'approved')
-  const received = payments?.reduce((total, payment) => total + (Number(payment.amount) || 0), 0)
-  const expected = result?.house?.rentAmount
-  const tracked = result?.status && result.status !== 'not_tracked'
-  const outstanding = tracked && expected != null && received != null ? Math.max(0, expected - received) : null
-  const lastPayment = payments?.[0]
-  const partial = result?.status === 'paid' && outstanding > 0
+  const balance = showDetails ? data?.balance : null
+  const canPay = ['not_paid', 'partial', 'rejected'].includes(data?.status)
 
   return <section className="tenant-rent-summary rm-workspace-card" aria-label="Current rent summary">
     <div className="flex items-center justify-between gap-2">
       <h2 className="font-semibold">{monthLabel} rent</h2>
-      {partial ? <span className="rm-status-warning rounded px-2 py-1 text-xs">Partially paid</span> : result?.status && <ApprovalStatusBadge status={result.status} />}
+      {data?.status && <ApprovalStatusBadge status={data.status} />}
     </div>
-    {!result ? <p role="status" className="rm-workspace-subtitle mt-2">Loading rent summary…</p> : <>
-      {!result.status && <p role="status" className="rm-workspace-subtitle mt-2">Rent status is unavailable.</p>}
-      {showDetails && <div className="mt-3 grid grid-cols-2 gap-4">
-        <div>
-          <strong className="text-[1.625rem] font-semibold break-words">{received == null ? '—' : money(received)}</strong>
-          <p className="text-xs text-ink-soft">{lastPayment?.approvedAt ? 'Approved ' + new Date(lastPayment.approvedAt).toLocaleDateString('en-IN') : 'Approved rent received'}{lastPayment?.mode ? ' · ' + lastPayment.mode.toUpperCase() : ''}</p>
-        </div>
-        <div>
-          <strong className="text-[1.625rem] font-semibold break-words">{outstanding == null ? '—' : money(outstanding)}</strong>
-          <p className="text-xs text-ink-soft">Rent outstanding</p>
-        </div>
+    {!data ? <p role="status" className="rm-workspace-subtitle mt-2">Loading rent summary…</p> : <>
+      {!data.status && <p role="status" className="rm-workspace-subtitle mt-2">Rent status is unavailable.</p>}
+      {data.status === 'review' && <p className="rm-workspace-subtitle mt-2">Please contact the owner to confirm rent for your move-in month.</p>}
+      {balance && <div className="mt-3 grid grid-cols-2 gap-4">
+        {[
+          ['Rent due', balance.expected], ['Approved rent received', balance.collected],
+          ['Awaiting approval', balance.pending], ['Rent outstanding', balance.outstanding],
+        ].map(([label, amount]) => <div key={label}>
+          <strong className="text-[1.4rem] font-semibold break-words">{money(amount)}</strong>
+          <p className="text-xs text-ink-soft">{label}</p>
+        </div>)}
       </div>}
       <div className="mt-2 flex flex-wrap justify-between gap-2">
-        {showDetails && <button className="ov-link" onClick={onHistory}>View rent history →</button>}
-        {canSubmit && tracked && (result.status !== 'paid' || partial) && <button className="ov-primary" onClick={onPayNow}>{result.status === 'waiting_approval' ? 'View payment status' : 'Pay rent'}</button>}
+        {showDetails && <button className="ov-link" onClick={onHistory}>{data.status === 'waiting_approval' ? 'View payment status →' : 'View rent history →'}</button>}
+        {canSubmit && canPay && <button className="ov-primary" onClick={onPayNow}>Pay rent</button>}
       </div>
     </>}
   </section>
 }
+

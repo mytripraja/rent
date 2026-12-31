@@ -137,7 +137,7 @@ export default function HouseManager({ openHouseId, assigning = false }) {
           <button type="button" className="rm-filter" key={value} aria-pressed={occupancy === value} onClick={() => setOccupancy(value)}>{label} {count}</button>
         )}
         <select aria-label="Payment status" className="ml-auto max-w-full" value={paymentStatus} onChange={event => setPaymentStatus(event.target.value)}>
-          <option value="all">All statuses</option>{['Paid', 'Pending Approval', 'Unpaid', 'Vacant'].map(value => <option key={value}>{value}</option>)}
+          <option value="all">All statuses</option>{['Paid', 'Pending Approval', 'Partially paid', 'Unpaid', 'Vacant', 'No rent due', 'Not tracked'].map(value => <option key={value}>{value}</option>)}
         </select>
         <button className="rm-filter" onClick={() => { setBulkMode(!bulkMode); setSelectedHouseIds(new Set()) }}>{bulkMode ? 'Cancel bulk' : 'Bulk select'}</button>
         {bulkMode && <button className="rm-filter" onClick={toggleSelectAll}>{selectedHouseIds.size === houses.length ? 'Deselect all' : 'Select all'}</button>}
@@ -653,3 +653,4 @@ function Modal({ title, children, onClose }) {
     </div>
   )
 }
+
