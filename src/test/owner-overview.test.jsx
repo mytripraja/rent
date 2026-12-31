@@ -45,7 +45,7 @@ it('reconciles partial and pending payments by house without offsetting another 
     { id: 'C', status: 'vacant', rentAmount: 6000, history: [], payments: [] },
   ]
   const totals = summarizeOwnerRent(rows, month)
-  expect(totals).toMatchObject({ expected: 9000, received: 7000, pending: 1500, outstanding: 3000, submissions: 1 })
+  expect(totals).toMatchObject({ expected: 9000, received: 7000, pending: 1500, outstanding: 3000, submissions: 1, rate: 67, excess: 1000 })
   expect(totals.rows.map(row => row.outstanding)).toEqual([0, 3000, 0])
 })
 
@@ -71,4 +71,12 @@ it('calendar totals only approved payments and distinguishes a pending balance',
   expect(within(row).getByText('Waiting')).toBeInTheDocument()
   expect(within(row).getByText('₹1,000')).toBeInTheDocument()
   expect(within(row).queryByText('₹1,500')).not.toBeInTheDocument()
+})
+
+it('flags two tenancies in the same month for manual allocation', () => {
+  const month = '2026-04'
+  const house = { id: 'D', status: 'occupied', rentAmount: 6000, moveInDate: '2026-04-15', tenantName: 'New resident', payments: [],
+    history: [{ name: 'Old resident', moveInDate: '2025-01-01', movedOutAt: Date.parse('2026-04-10'), rentAmount: 5000 },
+      { name: 'New resident', moveInDate: '2026-04-15', rentAmount: 6000 }] }
+  expect(summarizeOwnerRent([house], month).rows[0]).toMatchObject({ needsReview: true, tenant: 'New resident', expected: 6000 })
 })

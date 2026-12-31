@@ -120,7 +120,7 @@ export default function RentSubmission({ onSubmitted }) {
       <input type="month" required value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })}
         className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" />
 
-      <input type="number" required placeholder="Amount sent (₹)" value={form.amount}
+      <input type="number" min="0.01" step="0.01" required placeholder="Amount sent (₹)" value={form.amount}
         onChange={(e) => setForm({ ...form, amount: e.target.value })}
         className="w-full border border-brass/30 rounded-lg px-3 py-2 text-sm" />
 

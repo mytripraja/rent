@@ -2,7 +2,7 @@ import { collection, getDocs } from 'firebase/firestore'
 import { db } from './firebase'
 import { listHouses } from './houseService'
 import { currentMonthStr, listRentHistory } from './rentService'
-import { activeInMonth } from '../utils/rentPeriod'
+import { activeInMonth, effectiveRent, moveInMonth, rentMonthBalance, sumMoney, isRentMonth } from '../../lib/rentBalance.js'
 
 export async function loadOwnerRentLedger(houses) {
   const propertyHouses = houses ?? await listHouses()
@@ -12,47 +12,39 @@ export async function loadOwnerRentLedger(houses) {
   }))
 }
 
+const LABELS = { paid: 'Paid', waiting_approval: 'Pending Approval', partial: 'Partially paid', not_paid: 'Unpaid', rejected: 'Unpaid', not_tracked: 'Not tracked', vacant: 'Vacant', no_due: 'No rent due' }
+
 export function summarizeOwnerRent(houses, month) {
   const current = month === currentMonthStr()
   const rows = houses.map(house => {
-    const tenancy = house.history
+    const tenancies = (house.history || [])
       .filter(entry => entry.month == null && activeInMonth(entry, month))
-      .sort((a, b) => Number(b.movedInAt || 0) - Number(a.movedInAt || 0))[0]
-    const tracked = !house.rentTrackingStartMonth || month >= house.rentTrackingStartMonth
+      .sort((a, b) => moveInMonth(b).localeCompare(moveInMonth(a)) || Number(b.movedInAt || 0) - Number(a.movedInAt || 0))
+    const tenancy = tenancies[0]
     const occupied = house.status === 'occupied'
-    const currentTenancy = occupied && (!tenancy || !tenancy.movedOutAt)
-    const knownMoveInMonth = typeof house.moveInDate === 'string' ? house.moveInDate.slice(0, 7) : null
-    const changes = (house.rentIncreaseHistory || []).filter(change => change.effectiveMonth)
-      .sort((a, b) => b.effectiveMonth.localeCompare(a.effectiveMonth))
-    const reached = changes.find(change => change.effectiveMonth <= month)
-    const future = changes.filter(change => change.effectiveMonth > month).at(-1)
-    const currentTenantRent = current && occupied ? house.rentAmount : null
-    const historicRent = currentTenancy && (tenancy || (knownMoveInMonth && knownMoveInMonth <= month))
-      ? reached?.toAmount ?? future?.fromAmount ?? tenancy?.rentAmount ?? house.rentAmount
-      : tenancy?.rentAmount
-    const expected = tracked ? Number(currentTenantRent ?? historicRent) || 0 : 0
-    const payments = house.payments.filter(payment => payment.month === month)
-    const approved = payments.filter(payment => payment.status === 'approved')
-    const awaiting = payments.filter(payment => payment.status === 'waiting_approval')
-    const collected = approved.reduce((total, payment) => total + (Number(payment.amount) || 0), 0)
-    const pending = awaiting.reduce((total, payment) => total + (Number(payment.amount) || 0), 0)
+    const start = moveInMonth(house)
+    const currentTenancy = occupied && (!start || start <= month) && (!tenancy || !tenancy.movedOutAt)
+      && (current || !!tenancy || !!start)
+    const tracked = !isRentMonth(house.rentTrackingStartMonth) || month >= house.rentTrackingStartMonth
+    const expected = currentTenancy ? effectiveRent(house, month, start || moveInMonth(tenancy || {}), house.rentAmount ?? tenancy?.rentAmount)
+      : tenancy?.rentAmount ?? 0
+    const { status, approved, ...balance } = rentMonthBalance(house.payments, month, { tracked, expected, vacant: !currentTenancy && !tenancy })
     return {
-      id: house.id,
-      door: house.internalDoorNumber || house.govtDoorNumber || house.id,
-      tenant: tenancy?.name || (current && house.status === 'occupied' ? house.tenantName : null),
-      expected, collected, pending, awaiting,
-      outstanding: Math.max(0, expected - collected),
-      status: awaiting.length ? 'Pending Approval' : !tracked ? 'Not tracked' : expected > collected ? 'Unpaid' : approved.length ? 'Paid' : occupied ? 'No rent due' : 'Vacant',
+      id: house.id, door: house.internalDoorNumber || house.govtDoorNumber || house.id,
+      tenant: tenancy?.name || (currentTenancy ? house.tenantName : null),
+      ...balance, status: LABELS[status], statusCode: status,
+      needsReview: tenancies.length > 1,
       date: approved[0]?.approvedAt || approved[0]?.dateSent || null,
     }
   })
-  const expected = rows.reduce((total, row) => total + row.expected, 0)
-  const received = rows.reduce((total, row) => total + row.collected, 0)
+  const expected = sumMoney(rows.map(row => row.expected))
+  const received = sumMoney(rows.map(row => row.collected))
+  const outstanding = sumMoney(rows.map(row => row.outstanding))
   return {
-    rows, expected, received,
-    pending: rows.reduce((total, row) => total + row.pending, 0),
+    rows, expected, received, outstanding,
+    pending: sumMoney(rows.map(row => row.pending)),
+    excess: sumMoney(rows.map(row => row.excess)),
     submissions: rows.reduce((total, row) => total + row.awaiting.length, 0),
-    outstanding: rows.reduce((total, row) => total + row.outstanding, 0),
-    rate: expected ? Math.round(received / expected * 100) : null,
+    rate: expected ? Math.round((expected - outstanding) / expected * 100) : null,
   }
 }

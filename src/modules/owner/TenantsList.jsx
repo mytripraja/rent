@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Search, SlidersHorizontal, ChevronRight, Users, Home, Clock3, Sparkles, Share2, X } from 'lucide-react'
 import { listHouses, listPastTenants } from '../../services/houseService'
-import { listRentHistory, countMonthsPending } from '../../services/rentService'
+import { listRentHistory } from '../../services/rentService'
+import { recentHouseBalances } from '../../../lib/rentBalance.js'
 import { Skeleton } from '../shared/ui/Skeleton'
 
 const FILTERS = [
@@ -43,9 +44,8 @@ export default function TenantsList({ onSelectHouse }) {
       const pendingList = []
       const paymentsList = await Promise.all(occupied.map((h) => listRentHistory(h.id)))
       occupied.forEach((h, index) => {
-        const startMonth = [h.rentTrackingStartMonth, typeof h.moveInDate === 'string' ? h.moveInDate.slice(0, 7) : null].filter(Boolean).sort().at(-1)
-        const monthsPending = countMonthsPending(paymentsList[index], startMonth)
-        if (monthsPending > 0) pendingList.push({ ...h, monthsPending })
+        const balances = recentHouseBalances(h, paymentsList[index])
+        if (balances.monthsPending > 0) pendingList.push({ ...h, ...balances })
       })
       setPending(pendingList)
     } catch (err) {
@@ -134,7 +134,7 @@ export default function TenantsList({ onSelectHouse }) {
                 {filter === 'old' && t.movedOutAt && ` · Moved out ${new Date(t.movedOutAt).toLocaleDateString()}`}
               </p>
             </div>
-            {filter === 'pending' && <span className="text-[11px] bg-red-50 text-red-700 border border-red-100 px-2.5 py-1 rounded-full font-semibold shrink-0">{t.monthsPending} mo</span>}
+            {filter === 'pending' && <span className="text-[11px] bg-red-50 text-red-700 border border-red-100 px-2.5 py-1 rounded-full font-semibold shrink-0">{t.monthsPending} mo · ₹{t.outstanding.toLocaleString('en-IN')}</span>}
             {filter !== 'old' && <button type="button" onClick={e => { e.stopPropagation(); setShareTenant(t); setLoginId(t.email || t.loginId || ''); setTemporaryPassword('') }} className="shrink-0 rounded-lg border border-[var(--rm-border)] px-2.5 py-2 text-xs font-semibold text-brand hover:bg-brand/5" aria-label="Share tenant login details"><Share2 size={14} className="inline mr-1"/>Share login</button>}
             <ChevronRight size={18} className="text-ink-soft/60 group-hover:text-brand transition shrink-0" />
           </motion.div>

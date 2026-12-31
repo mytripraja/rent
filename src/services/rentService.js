@@ -10,6 +10,7 @@ import { db, authedFetch } from './firebase'
 import { getActivePropertyId } from './configService'
 import { uploadPrivate } from './cloudinaryService'
 import { cachedRequest, invalidateCache } from './performanceCache'
+import { indiaMonth } from '../../lib/rentBalance.js'
 
 const paymentsRef = collection(db, 'rentPayments')
 
@@ -154,42 +155,7 @@ export async function rejectPayment(paymentId, reason) {
   return result
 }
 
-// Given a house + list of already-submitted months, figure out current-month status
-// for the dashboard badge: 'paid' | 'waiting_approval' | 'not_paid'
-export function resolveMonthStatus(payments, month) {
-  const forMonth = payments.filter((p) => p.month === month)
-  if (forMonth.some((p) => p.status === 'approved')) return 'paid'
-  if (forMonth.some((p) => p.status === 'waiting_approval')) return 'waiting_approval'
-  return 'not_paid'
-}
-
-function shiftMonth(monthStr, delta) {
-  const [y, m] = monthStr.split('-').map(Number)
-  const d = new Date(y, m - 1 + delta, 1)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
-export function currentMonthStr() {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-}
-
-// Counts consecutive months (walking backward from the current month) that
-// don't have an approved payment, stopping at the first approved month found
-// or after 12 months (whichever comes first) — used for the "Rent Pending"
-// tenant list, which shows how many months behind someone is.
-export function countMonthsPending(payments, startMonth = null) {
-  let count = 0
-  let month = currentMonthStr()
-  for (let i = 0; i < 12; i++) {
-    if (startMonth && month < startMonth) break
-    const status = resolveMonthStatus(payments, month)
-    if (status === 'approved' || status === 'paid') break
-    if (status === 'not_paid') count++
-    month = shiftMonth(month, -1)
-  }
-  return count
-}
+export const currentMonthStr = () => indiaMonth()
 
 export async function getMonthlyPaymentTotal(houseId, month) {
   // Query only by houseId and filter month/status locally. This avoids another
