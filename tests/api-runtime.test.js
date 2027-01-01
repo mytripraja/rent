@@ -76,3 +76,17 @@ test('pending approval route declares POST, rejects GET with 405, and requires a
   assert.equal(unauthenticated.status, 401)
   assert.match(unauthenticated.headers['cache-control'], /no-store/)
 })
+
+const { default: dadLite } = await import('../api/dad-lite.js')
+test('Lite API is POST-only, uncached, and both rent operations require a session', async()=>{
+  const invalid = await call(dadLite,'GET',{})
+  assert.equal(invalid.status,405)
+  assert.equal(invalid.headers.allow,'POST')
+  assert.match(invalid.headers['cache-control'],/no-store/)
+  for (const action of ['roster','submit-rent']) {
+    const response=await call(dadLite,'POST',{}, {}, {action})
+    assert.equal(response.status,401)
+    assert.match(response.headers['cache-control'],/no-store/)
+  }
+  assert.equal((await call(dadLite,'POST',{}, {}, {action:'unknown'})).status,400)
+})
