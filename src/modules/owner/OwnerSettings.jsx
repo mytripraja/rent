@@ -19,10 +19,12 @@ export default function OwnerSettings({ admin, onAccountSettings }) {
       ['Notifications and appearance', 'Notification, language and display preferences', 'account'],
       ['Roles & tenant access', 'Manage account access', admin ? 'owners' : '/owner/tenants'],
       ['Security', 'Account and device protection', 'security'],
+      ...(admin ? [['API Access & Monitor','Manage API keys, scopes and requests','apiAccess']] : []),
     ] },
     { title: 'Data administration', links: [
       ['Exports & backup', 'Property backups', 'dataBackup'],
       ['Audit history', 'Review changes in this workspace', 'activity'],
+      ...(admin ? [['New Year Rent Reset','Archive rent history before January 2027','rentArchive']] : []),
     ] },
   ]
 
@@ -43,3 +45,4 @@ export default function OwnerSettings({ admin, onAccountSettings }) {
     </div>
   </div>
 }
+

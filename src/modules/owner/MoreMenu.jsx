@@ -6,6 +6,8 @@ import {
   DatabaseBackup, Sheet, BriefcaseBusiness, ArrowLeft, Map, ClipboardCheck, Wifi, Droplets, Plus
 } from 'lucide-react'
 
+const IntegrationCenter = lazy(() => import('./IntegrationCenter'))
+const RentArchiveCenter = lazy(() => import('./RentArchiveCenter'))
 const OwnerProfile = lazy(() => import('./OwnerProfile'))
 const RentRevision = lazy(() => import('./RentRevision'))
 const PropertySetup = lazy(() => import('./PropertySetup'))
@@ -121,7 +123,7 @@ export default function MoreMenu() {
 
   const isAdmin = user?.role === 'admin'
   const sections = isAdmin
-    ? [{ ...SECTIONS[0], items: [...SECTIONS[0].items, { id: 'owners', label: 'Owner Management', icon: KeyRound, desc: 'Manage co-owner access' }] }, ...SECTIONS.slice(1)]
+    ? [{ ...SECTIONS[0], items: [...SECTIONS[0].items, { id: 'owners', label: 'Owner Management', icon: KeyRound, desc: 'Manage co-owner access' }, { id:'apiAccess', label:'API Access & Monitor', icon:KeyRound, desc:'API keys, permissions and request history' }, {id:'rentArchive',label:'New Year Rent Reset',icon:DatabaseBackup,desc:'Preview and archive pre-2027 rent entries'}] }, ...SECTIONS.slice(1)]
     : SECTIONS
 
   const renderView = () => {
@@ -130,7 +132,7 @@ export default function MoreMenu() {
       activity: <ActivityLog />, yearEnd: <YearEndSummary />, emailReport: <EmailReport />, dataBackup: <DataBackup />,
       googleSheets: <GoogleSheetsExport />, tally: <TallyExport />, maintenance: <MaintenanceManager />, visitors: <VisitorOverview />,
       parking: <ParkingManager />, blueprints: <BlueprintManager />, assets: <HouseAssetInspection />, apartmentOps: <ApartmentOperations />, newApartment: <ApartmentOperations initialCreate />, enterpriseOps: <FutureOperationsHub />, wifi: <WifiShareBoard ownerOnly />, bookings: <BookingApprovals />, vacancy: <VacancyListing />, festivals: <FestivalGreetings />, calendarHub: <IndiaCalendar />,
-      owners: isAdmin ? <OwnerManager /> : null,
+      owners: isAdmin ? <OwnerManager /> : null, apiAccess:isAdmin ? <IntegrationCenter/> : null, rentArchive:isAdmin ? <RentArchiveCenter/> : null,
       security: <SecurityDataCenter />,
     }
     return map[view] || null
@@ -194,3 +196,4 @@ export default function MoreMenu() {
     </div>
   )
 }
+

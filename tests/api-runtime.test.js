@@ -90,3 +90,16 @@ test('Lite API is POST-only, uncached, and both rent operations require a sessio
   }
   assert.equal((await call(dadLite,'POST',{}, {}, {action:'unknown'})).status,400)
 })
+
+test('integration and archive API routes reject unsupported methods and unauthenticated requests', async()=>{
+  for(const route of ['integration-keys','integration-v1','rent-archive','external-credentials']){
+    const rejected=await call(rental,'GET',{route})
+    assert.equal(rejected.status,405,route)
+    assert.equal(rejected.headers.allow,'POST')
+    assert.match(rejected.headers['cache-control'],/no-store/)
+    const unauthenticated=await call(rental,'POST',{route})
+    assert.equal(unauthenticated.status,401,route)
+  }
+  const wrong=await call(rental,'POST',{route:'integration-v1'},{authorization:'Bearer not-an-integration-key'},{action:'connection.check'})
+  assert.equal(wrong.status,401)
+})
