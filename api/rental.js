@@ -6,6 +6,9 @@ import { loadPendingRentApprovals } from '../lib/pendingRentPayments.js'
 import { ownerCanAccessProperty } from '../lib/firebaseAdmin.js'
 import { db, requireOwnerLevel } from '../lib/firebaseAdmin.js'
 import crypto from 'node:crypto'
+import { manageIntegrationKeys, runIntegrationRequest } from '../lib/integrationApi.js'
+import { manageExternalCredentials } from '../lib/externalCredentials.js'
+import { rentArchiveAdmin } from '../lib/rentArchive.js'
 
 function ownerScope(profile) {
   const isAdmin = profile.role === 'admin'
@@ -259,6 +262,26 @@ export default async function handler(req, res) {
       if (req.method === 'HEAD') return res.status(200).end()
       res.setHeader('Allow', 'GET, HEAD')
       return res.status(405).json({ error: 'Method not allowed' })
+    }
+    if (route === 'integration-keys' || route === 'integration-v1' || route === 'rent-archive' || route === 'external-credentials') {
+      if (req.method !== 'POST') {
+        res.setHeader('Allow','POST')
+        return res.status(405).json({error:'Method not allowed'})
+      }
+      if (route === 'external-credentials') {
+        const decoded=await requireOwnerLevel(req)
+        return res.status(200).json(await manageExternalCredentials({db,uid:decoded.uid,input:req.body||{}}))
+      }
+      if (route === 'rent-archive') {
+        const decoded = await requireOwnerLevel(req)
+        return res.status(200).json(await rentArchiveAdmin({db,uid:decoded.uid,input:req.body||{}}))
+      }
+      if (route === 'integration-keys') {
+        const decoded = await requireOwnerLevel(req)
+        return res.status(200).json(await manageIntegrationKeys({db,uid:decoded.uid,input:req.body||{}}))
+      }
+      const result = await runIntegrationRequest({db,header:req.headers?.authorization,input:req.body})
+      return res.status(200).json(result)
     }
     if (route === 'messaging' && req.method === 'POST') {
       const { default: messagingHandler } = await import('../lib/messagingHandler.js')

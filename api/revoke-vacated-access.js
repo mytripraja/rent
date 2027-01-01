@@ -55,7 +55,7 @@ export default async function handler(req, res) {
     }
 
     if (req.query?.job === 'backup') {
-      const collections = ['users','properties','houses','accountingTransactions','maintenanceWorkOrders','preventiveMaintenance','purchaseOrders','inventoryItems','securityEvents','parcels','documentRegistry','leaseRecords','utilityBills','ownerInvestments','communicationMessages','societyHierarchy','backupPlans','apiIntegrations','rentPayments','notifications','activityLog']
+      const collections = ['users','properties','houses','accountingTransactions','maintenanceWorkOrders','preventiveMaintenance','purchaseOrders','inventoryItems','securityEvents','parcels','documentRegistry','leaseRecords','utilityBills','ownerInvestments','communicationMessages','societyHierarchy','backupPlans','apiIntegrations','rentPayments','rentPaymentArchive','rentArchiveBatches','notifications','activityLog']
       const data = { exportedAt: new Date().toISOString(), schemaVersion: '8.1', collections: {} }
       for (const name of collections) {
         const snap = await db.collection(name).get()
@@ -189,3 +189,4 @@ export default async function handler(req, res) {
     res.status(500).json({ error: err.message })
   }
 }
+
