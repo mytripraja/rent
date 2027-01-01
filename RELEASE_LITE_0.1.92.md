@@ -1,0 +1,7 @@
+# Rental Manager 0.1.92 — Lite rent collection
+- Mobile-first, rent-entry-only dashboard for existing Dad Lite users, with house search, apartment filtering, tracked month navigation, due/paid/waiting counts, clear error/retry states and receipt reference.
+- Rent balances use the same month-specific arithmetic as the full owner app. A partial approved payment leaves the remainder due; pending payments do not count as approved rent. The default amount is the remaining balance, and collectors may enter a smaller actual receipt.
+- Cash only. The receiver and actual payment date are mandatory. New entries require normal owner approval.
+- The API enforces assigned properties, active Lite role, valid dates, current/past tracked months, tenant identity, outstanding amount and duplicate submission protection. Unknown historical tenancies/turnover months require full-owner reconciliation. A pending entry must be decided before recording another receipt for the same house/month.
+- Transactional rent receipt, per-house/month coordination document (`dadLiteEntryLocks`), and activity audit; stable request ID supports retry. The lock contains only IDs/month/time and is server-managed. No existing records are rewritten, no database migration or rules change is needed. Old cached clients can submit the remaining amount; refresh to use the new UI.
+- Tests cover scope denial, partial payments, duplicate/retry, rejection/approval, validation, stale month response and error feedback. Tests use synthetic records; no live rent submissions are performed.
