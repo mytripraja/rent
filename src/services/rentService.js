@@ -6,7 +6,7 @@ import {
   query,
   where,
 } from 'firebase/firestore'
-import { db, authedFetch } from './firebase'
+import { db, auth, authedFetch } from './firebase'
 import { getActivePropertyId } from './configService'
 import { uploadPrivate } from './cloudinaryService'
 import { cachedRequest, invalidateCache } from './performanceCache'
@@ -107,22 +107,27 @@ export async function listPendingApprovals(houseIds = []) {
   const ids = [...new Set((houseIds || []).filter(Boolean))]
   if (!ids.length) return []
   const propertyId = getActivePropertyId() || 'default'
-  const cacheKey = `rent-approvals:${propertyId}:${ids.slice().sort().join(',')}`
+  const uid = auth.currentUser?.uid
+  const cacheKey = `rent-approvals:${uid}:${propertyId}:${ids.slice().sort().join(',')}`
   return cachedRequest(cacheKey, async () => {
     try {
       const result = await authedFetch('/api/rental?route=pending-rent-approvals', {
         propertyId,
         houseIds: ids,
       })
+      if (auth.currentUser?.uid !== uid || (getActivePropertyId() || 'default') !== propertyId) throw new Error('Account or property changed')
       return (result.payments || []).sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0))
     } catch (serverError) {
+      if (!uid || auth.currentUser?.uid !== uid || (getActivePropertyId() || 'default') !== propertyId ||
+          (serverError.status && serverError.status < 500 && ![404, 405].includes(serverError.status))) throw serverError
       console.warn('Secure rent approval API unavailable; using Firestore fallback:', serverError?.message || serverError)
       const snapshots = await Promise.all(ids.map(houseId => getDocs(query(paymentsRef, where('houseId', '==', houseId)))))
       const seen = new Map()
       snapshots.forEach((snap) => snap.docs.forEach((d) => {
         const data = d.data()
-        if (data.status === 'waiting_approval') seen.set(d.id, { id: d.id, ...data })
+        if (data.status === 'waiting_approval') seen.set(d.id, { ...data, id: d.id })
       }))
+      if (auth.currentUser?.uid !== uid || (getActivePropertyId() || 'default') !== propertyId) throw new Error('Account or property changed')
       return [...seen.values()].sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0))
     }
   }, 8000)
@@ -130,6 +135,10 @@ export async function listPendingApprovals(houseIds = []) {
 
 export function invalidateRentApprovalCache() {
   invalidateCache('rent-approvals:')
+}
+
+export async function getTenantRentHistory() {
+  return authedFetch('/api/tenant-rent-status', { action: 'history' })
 }
 
 export async function getTenantRentStatus(month) {

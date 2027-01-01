@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import RentReceipt from '../shared/RentReceipt'
 import { listHouses } from '../../services/houseService'
 import { listRentPaymentsForHouses } from '../../services/rentService'
 import { listEbBillCycles, listEbPaymentsForHouse } from '../../services/ebBillService'
@@ -17,6 +18,7 @@ function dateKey(value) {
 }
 
 export default function OwnerPaymentHistory() {
+  const [receipt, setReceipt] = useState(null)
   const [records, setRecords] = useState(null)
   const [houses, setHouses] = useState([])
   const [error, setError] = useState(false)
@@ -102,11 +104,13 @@ export default function OwnerPaymentHistory() {
         const status = STATUS[row.status] || row.status || 'Unknown status'
         return <div className="rm-record-row" key={row.kind + row.id}>
           <span><strong>{title}</strong><small className="block text-ink-soft">{row.label}</small><small className="rm-record-mobile" data-status={status}>{[status, row.date].filter(Boolean).join(' · ')}</small></span>
-          <span>{row.date || '—'}</span><span>{row.method || '—'}</span><span data-status={status}>{status}</span><strong>{money(row.amount)}</strong>
+          <span>{row.date || '—'}</span><span>{row.method || '—'}</span><span data-status={status}>{status}</span><span><strong>{money(row.amount)}</strong>{row.kind === 'rent' && row.status === 'approved' && <button className="block ov-link text-xs mt-1" onClick={()=>setReceipt(row)}>View receipt</button>}</span>
         </div>
       })}
       {!visible.length && <p className="p-4 text-sm text-ink-soft">No records match these filters.</p>}
     </div>}
+    {receipt && <RentReceipt payment={receipt} house={units.get(receipt.houseId)} onClose={()=>setReceipt(null)}/>}
     <p className="rm-workspace-subtitle">Owner collections include approved receipts. Provider-direct bills are shown for reference.</p>
   </div>
 }
+

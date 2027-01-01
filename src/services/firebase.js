@@ -77,7 +77,7 @@ export async function authedFetch(path, body) {
   })
   const data = await res.json().catch(() => null)
   if (auth.currentUser?.uid !== requestUser?.uid) throw new Error('Account changed. Please try again.')
-  if (!res.ok) throw new Error(data?.error || `Request failed (HTTP ${res.status})`)
+  if (!res.ok) throw Object.assign(new Error(data?.error || `Request failed (HTTP ${res.status})`), { status: res.status })
   if (data === null || typeof data !== 'object') throw new Error('Unexpected server response. Please retry.')
   return data
 }

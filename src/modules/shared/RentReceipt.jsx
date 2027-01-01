@@ -1,135 +1,60 @@
-import React, { useEffect, useState } from 'react'
-import { X, Printer, MessageCircle } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { X, Printer, MessageCircle, Download } from 'lucide-react'
 import { getAppConfig } from '../../services/configService'
-import { sendWhatsAppMessage, generateRentReceiptMessage } from '../../services/whatsappService'
+import { sendWhatsAppMessage } from '../../services/whatsappService'
+import { buildReceipt, receiptFilename } from '../../utils/rentReceipt'
 
 export default function RentReceipt({ payment, house, onClose }) {
   const [config, setConfig] = useState(null)
-
+  const [downloading, setDownloading] = useState(false)
+  const [error, setError] = useState('')
   useEffect(() => {
-    getAppConfig().then(setConfig)
+    let active = true
+    getAppConfig().then(value => { if (active) setConfig(value) }).catch(() => {})
+    return () => { active = false }
   }, [])
+  useEffect(() => {
+    const key = event => { if (event.key === 'Escape') onClose() }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [onClose])
+  const receipt = buildReceipt(payment, house, config)
+  if (!receipt) return <div role="dialog" aria-label="Receipt unavailable" className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-4"><div className="bg-paper-raised rounded-xl p-5 max-w-sm"><p>Only valid approved payments have receipts.</p><button className="ov-primary mt-3" onClick={onClose}>Close</button></div></div>
 
-  if (!payment) return null
-
-  const handlePrint = () => {
-    window.print()
+  async function download() {
+    if (downloading) return
+    setDownloading(true); setError('')
+    try {
+      const { downloadReceipt } = await import('../../utils/rentReceiptPdf')
+      await downloadReceipt(receipt, receiptFilename(receipt))
+    } catch { setError('Could not download the PDF on this device. Use Print / Save as PDF instead.') }
+    finally { setDownloading(false) }
   }
 
-  return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 print:p-0 print:bg-white print:block">
-      <div className="bg-paper-raised w-full max-w-lg rounded-2xl shadow-xl overflow-hidden print:shadow-none print:w-full print:max-w-none print:rounded-none border border-brass/20 print:border-none">
-        
-        {/* Header - hide on print */}
-        <div className="flex items-center justify-between p-4 border-b border-brass/20 print:hidden bg-paper">
-          <h3 className="font-semibold text-ink">Rent Receipt</h3>
-          <div className="flex gap-2">
-            <button 
-              onClick={() => {
-                const msg = generateRentReceiptMessage(
-                  payment.recordedBy?.name || 'Tenant',
-                  house?.internalDoorNumber || payment.houseId,
-                  payment.month,
-                  payment.amount,
-                  payment.applicationNumber || payment.id.slice(-6)
-                )
-                sendWhatsAppMessage(house?.tenantPhone || '', msg)
-              }}
-              className="p-2 text-green-600 hover:bg-brass/10 rounded-full"
-              title="Share via WhatsApp"
-            >
-              <MessageCircle size={18} />
-            </button>
-            <button onClick={handlePrint} className="p-2 text-ink-soft hover:bg-brass/10 rounded-full">
-              <Printer size={18} />
-            </button>
-            <button onClick={onClose} className="p-2 text-ink-soft hover:bg-brass/10 rounded-full">
-              <X size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* Receipt Content - this gets printed */}
-        <div className="p-8 print:p-4 bg-paper-raised relative" id="receipt-content">
-          <style>
-            {`
-              @media print {
-                body * {
-                  visibility: hidden;
-                }
-                #receipt-content, #receipt-content * {
-                  visibility: visible;
-                }
-                #receipt-content {
-                  position: absolute;
-                  left: 0;
-                  top: 0;
-                  width: 100%;
-                }
-              }
-            `}
-          </style>
-
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-display font-bold text-cover uppercase tracking-wider">
-              {config?.apartmentName || 'Rental Manager'}
-            </h1>
-            {config?.apartmentAddress && (
-              <p className="text-sm text-ink-soft mt-1 whitespace-pre-line">{config.apartmentAddress}</p>
-            )}
-            <div className="mt-4 border-b-2 border-brass/30 pb-2 flex justify-between items-end">
-              <h2 className="text-lg font-semibold text-ink">RENT RECEIPT</h2>
-              <span className="text-sm font-mono text-ink-soft">No: {payment.applicationNumber || payment.id.slice(-6)}</span>
-            </div>
-          </div>
-
-          <div className="space-y-4 text-sm text-ink">
-            <div className="flex justify-between">
-              <span className="text-ink-soft">Date:</span>
-              <span className="font-medium font-mono">{payment.actionedAt ? new Date(payment.actionedAt).toLocaleDateString() : new Date().toLocaleDateString()}</span>
-            </div>
-
-            <div>
-              <p className="mb-1">Received with thanks from:</p>
-              <p className="font-semibold border-b border-dashed border-brass/40 pb-1">{payment.recordedBy?.name || 'Tenant'} (Door {house?.internalDoorNumber || payment.houseId})</p>
-            </div>
-
-            <div className="flex justify-between items-end">
-              <span className="text-ink-soft">A sum of Rupees:</span>
-              <span className="font-bold text-lg font-mono">₹{payment.amount}</span>
-            </div>
-
-            <div>
-              <p className="mb-1">By payment mode:</p>
-              <p className="font-semibold capitalize border-b border-dashed border-brass/40 pb-1">
-                {payment.mode} {payment.mode === 'cash' && payment.cashReceivedBy ? `(to ${payment.cashReceivedBy})` : ''}
-              </p>
-            </div>
-
-            <div>
-              <p className="mb-1">For rent of month:</p>
-              <p className="font-semibold border-b border-dashed border-brass/40 pb-1">{payment.month}</p>
-            </div>
-          </div>
-
-          <div className="mt-8 pt-6 border-t border-brass/20 flex justify-between items-center">
-            <div className="text-center">
-              <div className="border-2 border-stamp-green text-stamp-green text-lg font-bold font-mono px-4 py-1 rounded-sm rotate-[-5deg] inline-block opacity-80">
-                APPROVED
-              </div>
-            </div>
-            <div className="text-right">
-              <p className="font-medium text-ink">{payment.actionedBy?.name || 'Owner'}</p>
-              <p className="text-xs text-ink-soft">Authorized Signatory</p>
-            </div>
-          </div>
-
-          <div className="mt-8 text-center">
-            <p className="text-xs text-ink-soft italic">This is a computer-generated receipt.</p>
-          </div>
-
-        </div>
+  return <div role="dialog" aria-modal="true" aria-label="Rent payment receipt" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-3 sm:p-6 print:p-0 print:bg-white print:block">
+    <div className="bg-paper-raised w-full max-w-xl max-h-[90vh] overflow-auto rounded-2xl shadow-xl border border-[var(--rm-border)] print:overflow-visible print:max-h-none print:shadow-none print:border-none print:max-w-none">
+      <div className="sticky top-0 z-10 bg-paper-raised border-b border-[var(--rm-border)] p-3 flex flex-wrap items-center gap-2 print:hidden">
+        <h2 className="font-semibold mr-auto">Rent receipt</h2>
+        <button className="ov-primary inline-flex gap-1 items-center" disabled={downloading} onClick={download}><Download size={17}/>{downloading ? 'Preparing…' : 'PDF'}</button>
+        <button type="button" className="rm-secondary-button" onClick={() => window.print()} aria-label="Print receipt"><Printer size={18}/></button>
+        <button type="button" className="rm-secondary-button" onClick={() => sendWhatsAppMessage('', [receipt.name, 'Approved rent payment', 'Amount: ₹' + receipt.amount, ...receipt.rows.slice(0,4).map(([k,v])=>k+': '+v), 'Receipt: '+receipt.reference].join('\n'))} aria-label="Choose WhatsApp recipient"><MessageCircle size={18}/></button>
+        <button type="button" className="p-2" onClick={onClose} aria-label="Close receipt"><X size={20}/></button>
       </div>
+      {error && <p role="alert" className="px-4 pt-2 text-sm text-stamp-red print:hidden">{error}</p>}
+      <article id="receipt-content" className="p-5 sm:p-8 bg-paper-raised space-y-4 print:space-y-3">
+        <style>{`@media print{body *{visibility:hidden}#receipt-content,#receipt-content *{visibility:visible}#receipt-content{position:absolute;left:0;top:0;width:100%;color:#172b24;background:white;box-shadow:none}}`}</style>
+        <header className="border-b border-[var(--rm-border)] pb-4">
+          <p className="text-sm font-semibold text-ink-soft">{receipt.name}</p>
+          {receipt.address && <p className="text-xs text-ink-soft break-words">{receipt.address}</p>}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-xl font-bold">Rent payment receipt</h2><span className="stamp stamp-green">Approved</span></div>
+          <p className="text-xs text-ink-soft mt-2 break-all">Reference: {receipt.reference}</p>
+        </header>
+        <div><p className="text-sm text-ink-soft">Approved payment amount</p><strong className="font-display text-4xl break-all">₹{receipt.amount}</strong></div>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3">
+          {receipt.rows.map(([label,value])=><div key={label} className="border-b border-[var(--rm-border)] pb-2 min-w-0"><dt className="text-xs text-ink-soft">{label}</dt><dd className="text-sm font-semibold break-words mt-1">{value}</dd></div>)}
+        </dl>
+        <p className="text-xs text-ink-soft leading-relaxed">{receipt.note}</p>
+      </article>
     </div>
-  )
+  </div>
 }

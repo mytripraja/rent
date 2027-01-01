@@ -14,14 +14,16 @@ export default function ConfirmDialog({
   confirmText = 'Confirm',
   cancelText = 'Cancel',
   variant = 'default', // 'danger' | 'warning' | 'default'
-  children
+  children,
+  busy = false,
+  closeOnConfirm = true,
 }) {
   // Escape key handler
   useEffect(() => {
     if (!open) return
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
+      if (!busy && e.key === 'Escape') {
         onClose()
       }
     }
@@ -30,7 +32,7 @@ export default function ConfirmDialog({
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [open, onClose])
+  }, [open, onClose, busy])
 
   const getConfirmVariant = () => {
     switch (variant) {
@@ -57,7 +59,7 @@ export default function ConfirmDialog({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
+            onClick={() => { if (!busy) onClose() }}
             className="fixed inset-0 bg-ink/40 backdrop-blur-sm"
             aria-hidden="true"
           />
@@ -98,16 +100,19 @@ export default function ConfirmDialog({
             <div className="p-6 pt-4 flex items-center justify-end gap-3 bg-paper/50">
               <Button
                 variant="secondary"
-                onClick={onClose}
+                onClick={() => { if (!busy) onClose() }}
+                disabled={busy}
                 autoFocus
               >
                 {cancelText}
               </Button>
               <Button
                 variant={getConfirmVariant()}
+                loading={busy}
                 onClick={() => {
+                  if (busy) return
                   onConfirm()
-                  onClose()
+                  if (closeOnConfirm) onClose()
                 }}
               >
                 {confirmText}
@@ -119,3 +124,4 @@ export default function ConfirmDialog({
     </AnimatePresence>
   )
 }
+
